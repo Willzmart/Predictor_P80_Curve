@@ -59,6 +59,7 @@ class KuzRamInput:
     eb: float = 1 / 6
     ec: float = 19 / 30
     finos: bool = True           # cola de finos de Lownds bajo el P40
+    cob: float | None = None     # abanicos: parte de la sección que cubren las cargas; reemplaza a Lc/H en la uniformidad
 
 
 MODELS = ["Kuz-Ram", "KCO"]
@@ -72,7 +73,7 @@ def kuzram(B: float, k: KuzRamInput, S: float | None = None) -> dict:
     if k.K_ref and k.B_ref:                 # abanicos: K escala con la malla de fondo
         K = k.K_ref * (k.B_ref * k.SB * k.B_ref) / (B * S)
     X50 = k.A * K ** -k.ea * Q ** k.eb * (115 / k.rws_pct) ** k.ec   # cm (Kuznetsov)
-    n = (2.2 - 14 * B / k.d_mm) * math.sqrt((1 + S / B) / 2) * (1 - k.W / B) * (k.Lc / k.H)  # Cunningham
+    n = (2.2 - 14 * B / k.d_mm) * math.sqrt((1 + S / B) / 2) * (1 - k.W / B) * (k.cob or k.Lc / k.H)  # Cunningham
     n = max(n, 0.3)
     out = dict(B=B, S=S, Q=Q, V=V, K=K, X50=X50, n=n, model=k.model, finos=k.finos)
     if k.model == "KCO":

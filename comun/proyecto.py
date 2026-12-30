@@ -12,7 +12,7 @@ from superficie import diseno as D
 
 ESQUEMA = "voladura-integral/v1"
 SUELTOS = ("sigma_1", "sigma_2", "sigma_ci", "peso_t_m", "capacidad_t", "long_min_perno", "presion_labor", "vcrit", "k_vib", "alfa_vib",
-           "qmax", "ce_tl", "mathews_corona", "devine", "juntas_rmr", "geo", "q_medido", "fam_frente", "fam_ejemplo", "fal_pos", "disc_v", "nombre", "malla")
+           "qmax", "ce_tl", "mathews_corona", "devine", "juntas_rmr", "geo", "q_medido", "fam_frente", "fam_ejemplo", "fal_pos", "disc_v", "nombre", "malla", "agua_malla", "tajeo_malla")
 
 
 def _plano(x):

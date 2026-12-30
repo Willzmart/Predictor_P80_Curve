@@ -40,6 +40,7 @@ from core.produccion import CE0_TABLE, CRITERIA, DEFAULTS, DESDE, FAN_STEMMING, 
 from core.sections import GALLERY_TYPES, PRESETS, VERTICAL_TYPES, build_section, build_vertical_section
 from comun import ml_ui, dilucion_ui, macizo as mz
 from comun import evidencia_ui, frente_ui, juntas_ui, labor_ui
+from comun import produccion_ui as pui
 from core.vertical import CHIMENEA_METHODS, PIQUE_METHODS, VerticalOptions, run_vertical
 
 ASSETS = Path(__file__).parents[1] / "assets"
@@ -83,7 +84,12 @@ def _et_do():
             c[1].number_input("Δ_o", .3, .8, step=.05, key="liv_do"))
 
 
-def explosive_picker(label, default, cart_default, key, allow_bulk=True):
+def explosive_picker(label, default, cart_default, key, allow_bulk=True, abajo=False, principal=True):
+    """Selector de explosivo; si el agua no lo permite, devuelve el apto."""
+    return pui.apto(_explosivo(label, default, cart_default, key, allow_bulk), AG, cost, abajo, principal)
+
+
+def _explosivo(label, default, cart_default, key, allow_bulk=True):
     names = [n for n in EXPLOSIVES if allow_bulk or not EXPLOSIVES[n]["granel"]] + ["Personalizado"]
     name = st.selectbox(label, names, index=names.index(default), key=key + "n")
     if name == "Personalizado":
@@ -93,6 +99,7 @@ def explosive_picker(label, default, cart_default, key, allow_bulk=True):
                       rws=c1.number_input("RWS (% ANFO)", 40, 180, 90, key=key + "w") / 100,
                       E_MJkg=c2.number_input("Energía (MJ/kg; 0 = RWS·3.82)", 0.0, 8.0, 0.0, 0.05, key=key + "e"))
         bulk = c2.checkbox("A granel", False, key=key + "g")
+        custom["agua"] = 2 if c1.checkbox("Resiste el agua", True, key=key + "a") else 0
         if bulk:
             custom.update(cart="granel", w_cart=0.0, L_cart=1.0, granel=True)
         else:
@@ -152,6 +159,10 @@ with st.sidebar.expander("Costos unitarios", expanded=False):
                 spacer=st.number_input("Espaciador: caña / tubo (US$/m)", 0.0, 10.0, 0.15, 0.05),
                 pvc=st.number_input("Tubo de PVC para desacoplar (US$/m)", 0.0, 20.0, 1.20, 0.1))
 
+AG = pui.agua(labor, cost)
+AG["correr"] = None                       # la misma corrida con otros explosivos, para comparar con taladros secos
+
+
 def _sobre(so, H, k):
     """Sobreperforación de una chimenea ciega."""
     c = st.columns(2)
@@ -192,7 +203,7 @@ def slot_sidebar():
         c1, c2 = st.columns(2)
         so.D1_mm = c1.number_input("Ø cargados (mm)", 45.0, 115.0, 63.5, 0.5, key="sl_d1")
         so.D2_mm = c2.number_input("Ø vacíos (mm)", 64.0, 203.0, 101.6, 0.5, key="sl_d2")
-        so.NB = 7 if bl_ else c1.number_input("N° de vacíos", 1, 4, 2, key="sl_nb")
+        so.NB = 7 if bl_ else c1.number_input("N° de vacíos", 1, 12 if ss.get("sl_cut", "").startswith("Holm") else 4, 2, key="sl_nb")
         if bl_:
             c1.caption("7 vacíos, los de la malla blindada")
         so.blind = so.direction == SLOT_DIR[1] and st.checkbox("Chimenea ciega (no llega a otra labor)", False, key="sl_bd")
@@ -203,7 +214,7 @@ def slot_sidebar():
         so.Lmax_ft = c1.number_input("Capacidad del equipo (pies)", 30.0, 200.0, 102.0, 1.0, key="sl_lm",
                                      help="Simba: hasta 102 pies (≈ 31.1 m) con barras de extensión.")
         so.rod_ft = c2.number_input("Barra (pies)", 4.0, 6.0, 5.0, 1.0, key="sl_rod")
-        sx = explosive_picker("Explosivo", "ANFO (granel)", '1 1/4" x 12"', "slx")
+        sx = explosive_picker("Explosivo", "ANFO (granel)", '1 1/4" x 12"', "slx", abajo=so.direction == SLOT_DIR[0])
     with st.sidebar.expander("Esponjamiento y ensanche", expanded=False):
         c1, c2 = st.columns(2)
         so.swell = c1.slider("Esponjamiento (%)", 10, 60, 30, key="sl_sw") / 100
@@ -217,6 +228,7 @@ def slot_sidebar():
             so.slot_w = c2.number_input("Ancho del slot (m)", 2.0, 10.0, 4.0, 0.5, key="sl_sw2")
             so.SB = st.slider("S/B del ensanche", 1.0, 1.2, 1.1, 0.05, key="sl_sb")
     r = run_slot(rock, sx, so, cost)
+    AG.update(correr=lambda M, k: run_slot(rock, M.get(id(sx), sx), so, k), abajo=so.direction == SLOT_DIR[0], arriba=so.direction != SLOT_DIR[0])
     ss["_slot_op"] = so
     r = labor_ui.disenar("Producción", r, lambda **k: run_slot(rock, sx, dataclasses.replace(so, **k), cost), so, r.frag["min_dim"] / 3)
     params = [("Método", SLOT_METHOD), ("Sección", f"{so.kind} {so.a:.2f} × {so.b:.2f} m"), ("Longitud", f"{so.L:.1f} m"),
@@ -289,7 +301,7 @@ def avance_sidebar(vein=False, cut_x_fn=None, prefer_burn=False):
             ecol = c2.number_input("e (mm)", 0.0, 100.0, 20.0)
     with st.sidebar.expander("Explosivos y carga", expanded=False):
         exm = explosive_picker("Explosivo principal", "Emulnor 1000", '7/8" x 7"' if narrow else '1 1/4" x 12"', "am")
-        exc = explosive_picker("Explosivo de corona", "Emulnor 500", '1" x 12"', "ac")
+        exc = explosive_picker("Explosivo de corona", "Emulnor 500", '1" x 12"', "ac", principal=False)
         charge_method = st.selectbox("Método de carga", CHARGE_METHODS)
         atac = st.number_input("Factor de atacado del cartucho", 0.6, 1.0, 1.0, 0.05,
                                help="Longitud que ocupa el cartucho atacado / longitud nominal. Las plantillas del "
@@ -345,6 +357,7 @@ def avance_sidebar(vein=False, cut_x_fn=None, prefer_burn=False):
                          design=design, **cc_kw)
     opts0 = dataclasses.replace(opts)
     res = run_avance(section, rock, drill, exm, exc, opts, cost)
+    AG.update(correr=lambda M, k: run_avance(section, rock, drill, M.get(id(exm), exm), M.get(id(exc), exc), dataclasses.replace(opts0), k), abajo=False, arriba=False)
     if cut_x_fn is not None:      # cuele dentro de la región del primer disparo (voladura selectiva)
         cx = cut_x_fn(section, res.p["cut_center"][1])
         if cx is not None:
@@ -417,7 +430,7 @@ try:
             veff = st.slider("Eficiencia (%)", 70, 100, 95, key="veff")
             vF = st.number_input("Error de perforación F (m)", 0.0, 0.5, 0.05, 0.005)
             vexp = explosive_picker("Explosivo", "Emulsión a granel" if vd1 >= 60 else "Emulnor 1000",
-                                    '1 1/4" x 12"', f"ve{labor}{methods.index(method)}")
+                                    '1 1/4" x 12"', f"ve{labor}{methods.index(method)}", abajo=labor == "Pique")
             contour = st.selectbox("Contorno", ["Recorte (S ≈ 13·D)", "Voladura controlada (S = K·Ø, q = 90·Ø²)"])
             ratio_blk = st.number_input("Dimensión mínima / bloque máximo", 2.0, 8.0, 3.0, 0.5,
                                         help="Verificación de atascos: el bloque mayor debe ser varias veces menor que la sección.")
@@ -434,6 +447,7 @@ try:
                              delta_o=dlo_v, k_vcr=kv, ratio_bloque=ratio_blk, inclin_deg=incl, B_override=ov[0],
                              SB=ov[1] or 1.25, Lmax_ft=lmax_v, dip_deg=float(vdip))
         res = run_vertical(labor, vs, rock, vexp, vo, cost)
+        AG.update(correr=lambda M, k: run_vertical(labor, vs, rock, M.get(id(vexp), vexp), dataclasses.replace(vo), k), abajo=labor == "Pique", arriba=labor == "Chimenea")
         res = labor_ui.disenar(labor, res, lambda **k: run_vertical(labor, vs, rock, vexp, dataclasses.replace(vo, **k), cost), vo,
                                vs.min_dim / ratio_blk if labor == "Chimenea" else 0.5)
         main_exp = vexp
@@ -774,7 +788,7 @@ try:
                         c1, c2 = st.columns(2)
                         so.D1_mm = c1.number_input("Ø cargados (mm)", 45.0, 115.0, 63.5, 0.5, key="ps_d1")
                         so.D2_mm = c2.number_input("Ø vacíos (mm)", 64.0, 203.0, 203.0 if una else 101.6, 0.5, key="ps_d2" + ci)
-                        so.NB = 7 if so.cut.startswith("Malla") else c1.number_input("N° de vacíos", 1, 7 if una else 4, 3 if una else 2, key="ps_nb" + ci)
+                        so.NB = 7 if so.cut.startswith("Malla") else c1.number_input("N° de vacíos", 1, 12 if so.cut.startswith("Holm") else 7 if una else 4, 3 if una else 2, key="ps_nb" + ci)
                         so.booster_kg = c2.number_input("Booster (kg)", 0.0, 1.0, 0.15, 0.01, key="ps_bo")
                         if so.blast.startswith("Por tramos"):
                             so.tramo = c1.number_input("Altura del tramo (m)", 1.0, 8.0, 3.0, 0.5, key="ps_tr")
@@ -784,6 +798,9 @@ try:
                         if una:
                             _sobre(so, po.height, "ps")
                         so.widen = st.checkbox("Ensanchar de caja a caja (cámara slot)", True, key="ps_wd")
+                        if method == LARGOS and so.widen:
+                            po.ensanche_fan = st.checkbox("Si la veta es más ancha que la galería, llevar el slot hasta las cajas con abanicos", True, key="ps_fan",
+                                                          help="Como en la mina Bousquet 2: tajeos de 15 m con acceso de 5 m, chimenea al centro y abanicos a los lados (Henning y otros, 2001).")
                         if so.widen:
                             so.slot_w = c1.number_input("Espesor de la cámara slot (m)", 2.0, 10.0, 4.0, 0.5, key="ps_sw")
                             so.SB = c2.slider("S/B ensanche", 1.0, 1.2, 1.1, 0.05, key="ps_sb")
@@ -887,12 +904,30 @@ try:
                                                       "cargas espaciadas (decks).")
                 if not po.full_column or method not in (*PROD_METHODS[:3], LARGOS):
                     po.q_deck_max = c1.number_input("Carga máx. por sección de taladro (kg)", 20.0, 500.0, 150.0, 10.0)
+                if method == LARGOS:
+                    po.c_boca = st.slider("Abanico: la carga empieza donde los taladros se separan (× S)", 0.15, 0.6, 0.5, 0.05, key="lg_cb",
+                                          help="Cerca de la galería los taladros se juntan y por eso se deja la boca sin carga. Con 0.5 la app carga menos que las minas publicadas con mallas parecidas: "
+                                               "de 0.25 a 0.30 kg/t, contra 0.40 en Ernest Henry y de 0.37 a 0.45 en MATSA. Bájalo para acercarte a tu factor de carga real y revisa la dilución.")
                 po.k_T = c2.number_input("Factor de retacado", 0.5, 2.0, 1.0, 0.1)
                 po.alpha = c1.number_input("Desviación (m/m)", 0.0, 0.05, 0.01, 0.005)
                 po.e_coll = c2.number_input("Error de emboquille (m)", 0.0, 0.3, 0.05, 0.01)
                 po.staggered = st.checkbox("Malla al tresbolillo", True) if method != LARGOS else False
+                ab_ = po.desde != DESDE[1] if method == LARGOS else po.fan_type != "Ascendente" if method == PROD_METHODS[2] else not una if method == PROD_METHODS[3] else method in (*PROD_METHODS[:2], PROD_METHODS[4]) or method == PROD_METHODS[8] and not po.orient_h
+                ar_ = po.desde != DESDE[0] if method == LARGOS else po.fan_type != "Descendente" if method == PROD_METHODS[2] else una if method == PROD_METHODS[3] else method == PROD_METHODS[6]
+                comb = False
+                if AG["k"] == 2 and ab_ and not ar_ and method != PROD_METHODS[3]:
+                    if method == LARGOS and po.breakthrough:
+                        st.caption("Tus taladros son pasantes: el agua drena a la galería inferior y no debería estancarse. Elige «agua que fluye» o apaga «Taladros pasantes a la galería inferior».")
+                    comb = st.toggle("Carga combinada: emulsión donde hay agua y ANFO arriba", False, key="ag_comb", help="Solo si puedes bombear el agua que la emulsión empuja hacia arriba antes de echar el ANFO.")
+                cam_, AG["cambiar"] = AG["cambiar"], AG["cambiar"] and not comb
                 pexp = explosive_picker("Explosivo", "ANFO (granel)" if po.D_mm >= 51 else "Emulnor 1000",
-                                        '1 1/4" x 12"', f"pe{PROD_METHODS.index(method)}")
+                                        '1 1/4" x 12"', f"pe{PROD_METHODS.index(method)}", abajo=ab_)
+                AG["cambiar"] = cam_
+                if comb and pexp.granel and pexp.agua < 1:
+                    po.agua_fondo, po.ex_fondo = AG["hw"], make_explosive("Emulsión a granel")
+                    AG["avisos"].clear()
+                elif comb:
+                    st.caption("La carga combinada es para ANFO u otro agente a granel sin resistencia al agua.")
             if method in (PROD_METHODS[5], PROD_METHODS[7]) or (method == PROD_METHODS[8] and po.orient_h):
                 with st.sidebar.expander("Voladura controlada del contorno", expanded=False):
                     st.caption("Recorte (Holmberg, corona): S = K·Ø, B = S/0.8, q = 90·Ø². "
@@ -910,7 +945,7 @@ try:
                         po.contour_charge = st.selectbox("Carguío del contorno", CONTOUR_CHARGES, index=1, key="pc_cc")
                         if po.contour_charge != CONTOUR_CHARGES[0]:
                             po.exc = explosive_picker("Explosivo de contorno", "Emulnor 500", '1" x 12"', "pcx",
-                                                      allow_bulk=False)
+                                                      allow_bulk=False, principal=False)
                             c1, c2 = st.columns(2)
                             po.n_bottom = int(c1.number_input("Cartuchos de fondo", 0, 3, 1, key="pc_nf"))
                             spaced = po.contour_charge == CONTOUR_CHARGES[1]
@@ -923,10 +958,18 @@ try:
             if ov[1]:
                 po.SB = ov[1]
             res = run_produccion(rock, pexp, po, cost)
+            AG.update(correr=lambda M, k: run_produccion(rock, M.get(id(pexp), pexp), dataclasses.replace(po, exc=M.get(id(po.exc), po.exc)), k), abajo=ab_, arriba=ar_)
+            if method in (*PROD_METHODS[:4], LARGOS):
+                pui.pasar_tajeo(method, dataclasses.replace(po, width=wv, veta_m=None, length=po.width) if po.transversal else po, *((bz, rv + 90) if method == LARGOS else ()))
             slot_op = po.slot
             res = labor_ui.disenar(labor, res, lambda **k: run_produccion(rock, pexp, dataclasses.replace(po, **k), cost), po)
+            if res.p.get("kg_fondo"):                      # el tramo mojado se paga al precio del resistente
+                f_ = res.p["kg_fondo"] / max(float(res.holes.kg[res.holes.grupo >= 0].sum()), 1e-9) * res.summary["Explosivo total (kg)"] * (AG["precio"] - cost["exp"])
+                for k_ in ("Costo explosivo (US$)", "Costo total por disparo (US$)"):
+                    res.summary[k_] += f_
+                res.summary["Costo por tonelada (US$/t)"] += f_ / max(res.summary["Tonelaje roto (t)"], 1e-9)
             main_exp = pexp
-            used_exps = [pexp] + ([po.exc] if po.exc else [])
+            used_exps = [pexp] + ([po.exc] if po.exc else []) + ([po.ex_fondo] if po.ex_fondo else [])
             pdf_params = [("Método", method), ("Criterio de burden", criterion), ("Ø perforación", f"{po.D_mm:.0f} mm"),
                           ("Geometría (largo · ancho · alto)", f"{po.length:.1f} · {po.width:.1f} · {po.height:.1f} m"),
                           ("Explosivo", pexp.label()), ("Filas por voladura", po.rows_blast),
@@ -1041,6 +1084,10 @@ else:                                                            # chimenea, piq
         dip=(po.dip_deg, po.dip_side) if _k == "Producción" and res.metodo in PROD_METHODS[:2] else (90.0, 1), avance=res.scene3d.get("advance"))
 for w in dict.fromkeys(res.warnings):
     st.warning(w)
+if AG["correr"]:
+    if AG["k"]:
+        pdf_params.append(("Agua en los taladros", AG["cond"] + (f", {AG['hw']:.1f} m" if AG["hw"] else "")))
+    pui.comparar(AG, res, AG["correr"], cost, face_labor)
 
 if frontal:
     juntas_ui.anuncio(res)
@@ -1089,6 +1136,9 @@ with tabs[0]:
             st.caption("Konya, Ash, Torbica y Lapcevic, Pearse (PD de Cook) y McKenzie/Andersen: curso de taladros "
                        "largos; Rustan: Onederra y Chitombo (2007). Úselos como primera aproximación y valide con "
                        "pruebas de campo (Konya: ±10 %).")
+    if labor == "Producción" and st.toggle("Comprobar con el libro (taladros largos en vetas angostas)", key="ver_libro", help="Las calculadoras que antes estaban en «Taladros largos (libro)»: slot, retardos, burden, LCOU y Kuz-Ram. No cambian tu malla."):
+        with st.container(border=True):
+            pui.libro()
     st.subheader("Distribución por zona")
     zt = H.groupby("zona", sort=False).agg(N=("id", "count"), B_m=("B", "mean"), S_m=("S", "mean"),
                                           L_m=("L", "mean"), kg_tal=("kg", "mean"), kg=("kg", "sum"))
@@ -1155,7 +1205,7 @@ with tabs[1]:
                                rws_pct=fp["rws"], SB=SB_now, K_ref=fp.get("K_override"),
                                B_ref=fp["B"] if fp.get("K_override") else None,
                                model="KCO" if fmodel.startswith("KCO") else "Kuz-Ram", xmax_cm=xmax_in, ea=ea, eb=eb,
-                               ec=ec, finos=finos)
+                               ec=ec, finos=finos, cob=fp.get("cob"))
             cur = fr.kuzram(fp["B"], k, fp["S"])
             p100 = fr.size_model(cur, 99)
             c = [*st.columns(3), *st.columns(3)]
@@ -1197,8 +1247,9 @@ with tabs[1]:
                 st.latex(r"P_{80}=X_{50}\left(\tfrac{\ln 5}{\ln 2}\right)^{1/n}")
             if res.p.get("fan_note"):
                 st.caption(res.p["fan_note"])
-                st.caption("Contraste en anillos medidos: en Ernest Henry (Ø 102 mm, burden 2.6 m) Kuz-Ram da un P50 de 18 a 22 cm, según la orientación de las juntas, contra 22 medidos, y un P80 de 34 a 42 contra 39. En una mina de oro de Sudáfrica (Ø 76 mm, burden 2 m), "
-                           "18 contra 12 cm y 33 contra 29. No ve los bolones sueltos: allí el mayor fue de 129 cm.")
+                st.caption("Contraste con toda la cadena de la app, sin ajustar: con la malla de Ernest Henry (Ø 102 mm, burden 2.6 m) da un P50 de 28 a 29 cm y un P80 de 47 a 53; midieron 22 y 39. Con la de una mina de oro de "
+                           "Sudáfrica (Ø 76 mm, burden 2 m), de 22 a 25 y de 38 a 47; midieron 12 y 29. Sale grueso sobre todo porque la app carga menos que esas minas: si bajas a 0.25 «la carga empieza donde los taladros se separan», "
+                           "da 21 y 34, y 17 y 28. No ve los bolones sueltos: en Sudáfrica el mayor fue de 129 cm.")
             if labor == "Producción" and res.p.get("anillos"):
                 with st.expander("Otra estimación para abanicos (Khodayari y otros, 2026)", expanded=False):
                     from nucleo.fem import fracturas_rqd
@@ -1500,6 +1551,8 @@ with tabs[5]:
             if meth == "Por filas" and res.scene3d.get("anillo_banco"):
                 cfg["centro"] = True
                 st.caption("Cada fila sale del centro hacia los pilares. Si empieza por la esquina, el pilar la confina y en la simulación casi no arranca.")
+            if meth == "Por filas" and "orden_c" in H and float(H.orden_c.max()) > 0.5:
+                cfg["centro"] = st.checkbox("Cada anillo sale del centro hacia las cajas", True, key="seq_centro", help="El siguiente anillo espera a que termine el anterior.")
     if prod and (si_ := res.p.get("slot_info")) and not pm_:
         with st.expander(f"Secuencia de la chimenea slot: {si_['dur']:.1f} s, se dispara antes que la producción"):
             hs_ = res.holes[(res.holes.grupo < 0) & res.holes.t_slot.notna()].sort_values("t_slot") if "t_slot" in res.holes else res.holes.iloc[:0]
@@ -1509,6 +1562,10 @@ with tabs[5]:
             t_ = hs_[["id", "zona", "t_slot", "kg", "X0", "Y0"]].rename(columns={"t_slot": "Salida (ms)", "X0": "x (m)", "Y0": "y (m)"}).round(2)
             st.dataframe(t_, hide_index=True, width="stretch")
             st.download_button("Descargar secuencia del slot (CSV)", t_.to_csv(index=False).encode("utf-8"), "secuencia_slot.csv", "text/csv")
+    if labor == "Producción" and not res.p.get("vein"):
+        pui.lcou(res, main_exp, float(H.d_mm.median()))
+        if system != "Electrónico":
+            pui.exanel(res, rock)
     q_unit = H.cargas.map(sq.deck_max) if meth == "Por filas" else H.kg
     if st.button("Calcular secuencia", type="primary"):
         if q_unit.max() > qmax:

@@ -31,7 +31,8 @@ from .sections import build_vertical_section
 
 FT = 0.3048
 SLOT_CUTS = ["Konya / plantilla del curso (B = 1.5·D_H; B_n = S_c(n−1))", "López Jimeno §3.2-A (S = D1 + 1.25·D2)",
-             "Malla blindada de Ernest Henry (7 vacíos)"]
+             "Malla blindada de Ernest Henry (7 vacíos)",
+             "Holmberg, cuatro secciones (libro)"]
 SLOT_BLAST = ["Por tramos ascendentes", "Integral (un disparo)", "Integral con cargas espaciadas (2–3 tramos)"]
 SLOT_DIR = ["Descendente (desde el subnivel superior)", "Ascendente (desde el subnivel inferior)"]
 # malla blindada, en metros para vacíos de 204 mm y cargados de 102 mm (Hawtin y otros, 2021, figs. 5 y 7); los cargados van en orden de salida
@@ -238,6 +239,37 @@ def run_slot(rock: Rock, ex: Explosive, o: SlotOptions, cost=None) -> Result:
         for z, x, y, B, S in bl[1]:
             hole(z, x, y, B, S, max(o.T_collar, 1.0) if integral else o.T_collar)
         Bd = max(h[3] for h in bl[1])
+    elif o.cut.startswith("Holmberg"):
+        from calculos.taladros_largos import diseno_slot
+        try:
+            h_ = diseno_slot(D1, D2, o.NB, L, rock.rho, rock.RMR, min(rock.RQD, 100), ex.rws, o.alpha, 0.02)
+        except ValueError as x:
+            for d_ in (D2, 0.127, 0.152, 0.203):
+                for n_ in range(1, 13):
+                    try:
+                        diseno_slot(D1, d_, n_, L, rock.rho, rock.RMR, min(rock.RQD, 100), ex.rws, o.alpha, 0.02)
+                    except ValueError:
+                        continue
+                    raise ValueError(f"Cuele de Holmberg: {x} Con {n_} vacíos de {d_ * 1000:.0f} mm sí sale.") from None
+            raise ValueError(f"Cuele de Holmberg: {x}") from None
+        opening, rot, qh = Point(0, 0).buffer(DH / 2), 0.0, min(q, h_.q1)
+        lg.add(F1, "Consumo específico (Ashby) / constante sueca", "CE / c", f"{h_.ce:.3f} / {h_.c:.3f}", "kg/m³", "0.56·ρr·tan(5 + RMR/2) / ((115 − RQD)/3.3)^⅓; c = 0.8784·CE + 0.0052")
+        lg.add(F1, "Error de perforación", "E_p", h_.ep, "m", "desviación × longitud + 0.02 m de emboquille")
+        lg.add(F1, "Carga lineal del cuele", "q₁", qh, "kg/m", "Holmberg, primera sección; no más que el taladro lleno")
+        lg.add(F1, "Avance teórico con esos vacíos", "—", h_.l_equivalente, "m", "lo que falta hasta la altura se compensa con los retardos entre taladros")
+        n_s = 0
+        for s_ in h_.secciones:
+            R = s_.practico if s_.n == 1 else s_.abertura / 2 + s_.practico
+            sq = Polygon(_sq(R, rot))
+            if n_s and not inner.contains(sq):
+                break
+            lg.add(F1, f"Sección {s_.n}: abertura / B / B′", "—", f"{s_.abertura:.2f} / {s_.burden:.2f} / {s_.practico:.2f}", "m", "la carga se calcula con B y la malla se marca con B′ = B − E_p")
+            for (x, y) in _sq(R, rot):
+                hole("Arranque" if s_.n == 1 else f"Cuadrante {s_.n - 1}", x, y, s_.practico, math.sqrt(2) * R, o.T_collar if o.blast.startswith("Por tramos") else 10 * D1, qh)
+            opening, rot, n_s = sq, 45.0 - rot, n_s + 1
+        if h_.secciones[0].practico * math.sqrt(2) / 2 > 0.5 * vs.min_dim:
+            res.warnings.append("El cuele de Holmberg no entra en la sección de la chimenea: agrándala o usa menos vacíos.")
+        Bd = o.B_override or min(Bk, 0.5 * vs.min_dim)
     elif not o.cut.startswith("López"):
         R, B, rot, opening = 1.5 * DH, 1.5 * DH, 0.0, None
         for n in range(1, 5):

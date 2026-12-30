@@ -28,7 +28,7 @@ OPC = dict(
     sal={"v": "En V, al centro", "lat": "Lateral, desde un extremo", "fila": "Fila por fila, instantánea"},
     nor={"us": "USBM RI 8507, vivienda", "d1": "DIN 4150-3, industrial", "d2": "DIN 4150-3, vivienda", "d3": "DIN 4150-3, sensible"},
     oR={0: "Granito", 1: "Mármol", 2: "Caliza marmórea"}, qe={0: "Descubierto", 1: "Semienterrado", 2: "Enterrado"},
-    qf={0: "Gelatinoso", 1: "Menos potente"})
+    qf={0: "Gelatinoso", 1: "Menos potente"}, agua={"": "Secos", "hum": "Húmedos (paredes mojadas)", "est": "Con agua estancada", "flu": "Con agua que fluye"})
 VACIO = dict(cara="Como el taladro", b1="Igual a B", gp="Todos", angPre="Igual al talud", lpre="Hasta el pie", vpen="Sin medir")
 ENTERO = {"nf", "nt", "gp"}
 RUTAS = ["Ruta A — Kuz-Ram", "Ruta B — Modelo ML híbrido"]
@@ -267,6 +267,44 @@ def _p80():
               "Ninguna malla entre 18 y 40 diámetros llega a ese P80 con este explosivo. Prueba otro diámetro o explosivo.")
 
 
+def _con_agua(comb):
+    T = D.con_agua(S, comb)
+    for k in ("col", "fon", "B", "S", "T", "J", "lf", "met", "nt", "nf", "fcol"):
+        S[k] = T[k]
+
+
+def agua_ui():
+    """Qué cambia en la malla si los taladros tienen agua."""
+    grave = any(g for _, g in D.agua_mal(S, R))
+    with st.expander("Diseño con agua", expanded=grave):
+        if grave:
+            casos = [("Tu diseño", S), ("Todo con explosivo resistente", D.con_agua(S))]
+            comb = S["agua"] == "est" and "lf" not in (I.oc or []) and "fon" not in (I.oc or [])
+            if comb:
+                C_ = D.con_agua(S, True)
+                comb = not any(g for _, g in D.agua_mal(C_, D.calcular(C_)))      # en taladros cortos el agua llega al ANFO
+                if comb:
+                    casos.append(("Emulsión en el agua, tu explosivo arriba", C_))
+            T = [f for f in (D.fila_agua(n, x) for n, x in casos) if f]
+            st.dataframe(pd.DataFrame(T), hide_index=True, width="stretch")
+            st.caption("Usa tus precios de «Resumen»: el de columna para ANFO y mezclas ligeras, y el de fondo para emulsión. El costo no incluye accesorios ni bombeo.")
+            if len(T) > 1 and T[1]["Energía (MJ/m³)"] < .85 * T[0]["Energía (MJ/m³)"]:
+                st.warning(f"Con el explosivo resistente la regla abre la malla y la energía baja de {T[0]['Energía (MJ/m³)']} a {T[1]['Energía (MJ/m³)']} MJ/m³. El ahorro de esta tabla puede ser roca más gruesa: revisa el P80 y cierra la malla si hace falta.")
+            with st.container(horizontal=True):
+                st.button("Usar explosivo resistente", on_click=_con_agua, args=(False,), type="primary")
+                if comb:
+                    st.button("Usar carga combinada", on_click=_con_agua, args=(True,))
+            if comb:
+                st.caption("La carga combinada pide bombear el agua que la emulsión empuja hacia arriba antes de echar el ANFO. La malla se queda con el explosivo de columna, que es el que cubre más taladro. La fila buffer se carga toda con el del fondo.")
+        else:
+            st.success("Los explosivos que tocan el agua la resisten.")
+        o = ["Bombea el agua cuando puedas. Si cargas mezcla desde arriba sobre agua, se forma una zona mezclada que ocupa buena parte de la columna; con manguera desde el fondo, la emulsión saca el agua.",
+             "Pon el cebo fuera de esa zona mezclada. Con 50 % o más de emulsión, el cebo al fondo sí detonó (Schettler y Brashear, 1996; tubos de 150 mm, con menos confinamiento que en roca).",
+             "Mide el agua de cada taladro y anótala en «Control de taladros»: la app avisa taladro por taladro."]
+        for t in o:
+            st.markdown("- " + t)
+
+
 def seccion_diseno():
     if R.ok:
         if modo("dis", ["Vista 3D", "Sección"]) == "Vista 3D":
@@ -288,6 +326,10 @@ def seccion_diseno():
                                           "prevol": "Altura de tongada (m)"}.get(S["mod"], "Altura de banco (m)")), ("inc", "Inclinación desde vertical (°)"), ("col", "Explosivo de columna"), ("fon", "Explosivo de fondo")]
     oc = I.oc or []
     fila(*[c for c in ver if c[0] not in oc])
+    fila(("agua", "Agua en los taladros"), *([("hw", "Agua en el fondo (m)")] if S["agua"] == "est" else []))
+    ss["agua_sup"] = S["agua"]
+    if S["agua"] and R.ok:
+        agua_ui()
     ET = dict(Cc="Cazo de la excavadora (m³)", redB="Burden reducido, m/(kg/m)½", pend="Pendiente de la rampa (%)", anc="Ancho de la rampa (m)", hmin="Corte mínimo a volar (m)", AZ="Ancho de la zanja (m)",
               lgz="Largo de la voladura (m)", Hf="Altura en la última fila (m)", Lz="Largo de las zapateras (m)", maq="Equipo que arranca después")
     if I.f:
@@ -534,7 +576,7 @@ def seccion_analisis():
         if finos:
             st.caption("Punteada, Kuz-Ram sin finos. Sobre diez curvas medidas en bancos y tajeos, Kuz-Ram da un P20 25 % más grueso en promedio y con este modelo el promedio queda centrado. "
                        "El error de cada voladura sigue siendo de un factor de 1.3, incluso conociendo el P50 y el P80.")
-        st.caption(f"Kuz-Ram: factor de roca {fx(k.A)} (0.12 × BI {fx(R.bi, 0)}), uniformidad {fx(k.n, 2)}, sobre 100 cm queda {fx((1 - float(k.pasa(100))) * 100)} %. "
+        st.caption(f"Kuz-Ram: factor de roca {fx(k.A)} ({f'dureza de Cunningham, {fx(M.dureza(R.p))}, con tu módulo y tu σci' if S['hf'] else f'0.12 × BI {fx(R.bi, 0)}, con la dureza de Mohs'}), uniformidad {fx(k.n, 2)}, sobre 100 cm queda {fx((1 - float(k.pasa(100))) * 100)} %. "
                    "Compáralo con tu análisis de imágenes o tu modelo de P80 y corrige el factor de roca.")
         if k.n <= .4:
             st.caption(bajo_n)
@@ -562,6 +604,8 @@ def seccion_analisis():
                      rampa=(f"Kuz-Ram fila por fila, mezclado por volumen: el P80 va de {fx(min(g.filas), 0)} a {fx(max(g.filas), 0)} cm entre filas." + (f" En {g.fuera} de {len(g.filas)} filas la uniformidad cae a su mínimo, 0.4, y su curva es poco confiable, en finos y en bloques. " if g.fuera else " ") if S["mod"] == "rampa" and g else "") + "Tómalo como orientación: las filas someras rompen como cráter y Kuz-Ram no representa eso.",
                      prevol="Curva solo orientativa: la prevoladura abre fracturas, pero no desplaza ni termina de romper la roca. El tamaño final lo da el arranque con el equipo.")[S["mod"]])
     fila(("W", "Desviación de perforación (m)"), ("fA", "Corrección del factor de roca"))
+    campo("hf", "Dureza según el módulo y la resistencia (Cunningham, 1987)", help="Es la que usa la malla subterránea: E/3 con E menor de 50 GPa y σci/5 desde ahí. Apagada, usa la dureza de Mohs del manual, que en roca dura daba un "
+          "P50 demasiado fino: en Kevitsa, 0.62 veces el medido contra 0.87 con esta.")
     e, d = M.campo(R.p, R.hs, "e"), M.campo(R.p, R.hs, "d")
     st.subheader(f"{fx(e.bajo * 100, 0)} % del banco recibe menos de lo que pide Lilly", anchor=False)
     vista_volumen("e", e, lambda: figura(G.energia(S, R, e), "g_en"))

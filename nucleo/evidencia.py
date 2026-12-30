@@ -26,6 +26,8 @@ FUENTES = dict(
     perry="Perry y otros, Optimizing Stope Design in a Deeper Mining Zone at the Musselwhite Mine",
     ernest="Purvis y Liu (2017), Improving the performance of blind uphole rises at Ernest Henry Mine; Hawtin y otros (2021), Reduced Development through improved Rise and Widening Firings",
     chandrakar="Chandrakar y otros (2023), Long-hole raise blasting in a single shot, Engineering Structures 275",
+    henning="Henning, Gauthier y Mitri (2001), tajeos con slot en abanico en la mina Bousquet 2",
+    thorpe="Thorpe (1994), Productivity improvements in longhole stoping with repumpable emulsions, ISEE",
     khodayari="Khodayari y otros (2026), Impact of blast design parameters on rock fragmentation in sub-level caving, JRMGE 18",
 )
 
@@ -224,6 +226,14 @@ def revisar(res, labor, macizo=None, fams=(), m=None, disparo=None):
             add("Veta echada: ancho de galería para taladros paralelos", f"{g['galeria']:.1f} m", f"{w:.1f} m, centrada en la veta", None,
                 "Con la geometría de tu equipo suele bastar menos si corres la galería hacia arriba del buzamiento; la app te dice cuánto en «Anillo por anillo».", "ramanathan")
             add("Veta echada: burden entre anillos", f"{g['B']:.2f} m", f"hasta {b1} m, con Ø 76 a 89 mm", g["B"] <= b1, "Con más burden queda mineral sin romper en la caja piso. Dispara anillo por anillo, no varios juntos: 30 a 70 ms entre taladros y unos 100 ms entre anillos.", "ramanathan")
+        if not g["transversal"]:
+            e = H[H.zona == "Slot: ensanche en abanico"]
+            if len(e):
+                add("Slot ancho: burden del ensanche", f"{float(e.B.median()):.2f} m", "0.8 a 0.9 m", float(e.B.median()) <= .95 or None,
+                    "Bousquet 2: tajeos de 15 m de ancho con acceso de 5 m, chimenea de 1.07 a 1.3 m al centro y abanicos a los lados, con 0.85 a 1.1 kg/t. Abrieron todo el ancho en las dos primeras voladuras.", "henning")
+            pt = res.summary.get("Factor de carga (g/t)", 0) / 1000
+            if pt:
+                add("Factor de carga de los anillos", f"{pt:.2f} kg/t", "0.29 a 0.7 kg/t", .25 <= pt <= .75 or None, "0.4 a 0.7 kg/t en Bousquet 2, con malla de 2.0 × 2.5 m, y 0.29 kg/t en Westmin con emulsión y taladros de 54 a 89 mm (Thorpe, 1994).", "henning")
         s = [q["socava"][0 if res.p.get("techo_izq") else 1] for q in res.p["anillos"]], [q["socava"][1 if res.p.get("techo_izq") else 0] for q in res.p["anillos"]]
         if not g["transversal"] and max(map(max, s)) > .3:
             add("Socavación de las cajas por la galería inferior", f"techo {max(s[0]):.1f} m · piso {max(s[1]):.1f} m", "la menor posible", None,

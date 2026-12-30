@@ -10,7 +10,7 @@ from pathlib import Path
 
 import streamlit as st
 
-VERSION = "34.0"
+VERSION = "36.0"
 RAIZ = Path(__file__).resolve().parent
 PAQUETES = ("calculos", "comun", "core", "nucleo", "superficie", "vistas")
 
@@ -50,7 +50,7 @@ from comun import memoria  # noqa: E402
 
 memoria.instalar()
 from vistas import (altos_esfuerzos, arcos_noruegos, cable_bolting, cargas, cimbras, clasificacion, discontinuidades, labor, luz,  # noqa: E402
-                    madera, mathews, pernos, shotcrete, simulacion, tajeo, taladros_largos, vibraciones)
+                    madera, mathews, pernos, shotcrete, simulacion, tajeo, vibraciones)
 
 ss = st.session_state
 for k, v in dict(sigma_1=32.0, sigma_2=16.0, peso_t_m=9.18, capacidad_t=15.0, long_min_perno=1.85, presion_labor=8.0).items():
@@ -100,7 +100,6 @@ P = dict(inicio=st.Page("paginas/inicio.py", title="Inicio", icon=":material/hom
          disc=_p(discontinuidades, "Discontinuidades y fallas", "discontinuidades", "layers"),
          malla=st.Page("paginas/subterranea.py", title="Malla y voladura", url_path="malla", icon=":material/grid_on:"),
          vib=_p(vibraciones, "Vibraciones", "vibraciones", "vibration"),
-         tl=_p(taladros_largos, "Taladros largos (libro)", "taladros-largos", "vertical_align_bottom"),
          labor=_p(labor, "Diseño de la labor", "labor", "foundation", True),
          superficie=st.Page("paginas/superficie.py", title="Voladura de superficie", url_path="superficie", icon=":material/terrain:"),
          vibsup=st.Page("paginas/vibraciones_sup.py", title="Vibraciones de superficie", url_path="vibraciones-superficie", icon=":material/vibration:"),
@@ -112,7 +111,7 @@ P = dict(inicio=st.Page("paginas/inicio.py", title="Inicio", icon=":material/hom
          taludes=st.Page("paginas/taludes.py", title="Sostenimiento de taludes", url_path="taludes", icon=":material/landslide:"))
 for k, (mod, tit, ic) in SOST.items():
     P[k] = _p(mod, tit, k, ic, True)
-pg = st.navigation({"": [P["inicio"]], "Macizo": [P["macizo"], P["clasif"], P["disc"]], "Voladura subterránea": [P["malla"], P["vib"], P["tl"]],
+pg = st.navigation({"": [P["inicio"]], "Macizo": [P["macizo"], P["clasif"], P["disc"]], "Voladura subterránea": [P["malla"], P["vib"]],
                     "Sostenimiento": [P["labor"], *(P[k] for k in SOST)], "Superficie": [P["superficie"], P["vibsup"], P["taludes"]],
                     "Simulación": [P["femf"], P["femz"], P["femj"], P["femt"], P["emp"]]}, position="top")
 st.set_page_config(page_title=MARCA if pg.url_path in ("", "inicio") else f"{pg.title} · {MARCA}", page_icon=str(RAIZ / "assets" / "icono.png"),

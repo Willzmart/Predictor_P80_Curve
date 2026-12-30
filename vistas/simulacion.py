@@ -470,7 +470,7 @@ def frentes():
         prof, kh = macizo.campo(c[1], "prof"), macizo.campo(c[2], "k")
         c = st.columns(3)
         ag = c[0].number_input("Agua: altura sobre el piso (m)", 0., 1000., 0., 5., key="fe_ag_f", help="Columna de agua en el macizo medida desde el piso de la labor. La presión reduce la resistencia de la roca y de las juntas.")
-        moj = c[1].toggle("Taladros con agua", key="fe_mo_f", help="El agua del espacio entre carga y pared no se comprime como el aire: la pared recibe mucha más presión.")
+        moj = c[1].toggle("Taladros con agua", _mojado(), key=f"fe_mo_f{int(_mojado())}", help="El agua del espacio entre carga y pared no se comprime como el aire: la pared recibe mucha más presión.")
         cj = c[2].toggle(f"Familias de juntas ({len(fam)})", value=bool(fam), disabled=not fam, key="fe_ju_f")
         sv = m["gamma"] * 9.81 * prof / 1000
         if pre:
@@ -548,6 +548,11 @@ def _ejes_taladros(H):
     return [((q.X0, q.Y0, q.Z0), (q.X0 + q.ux * q.L, q.Y0 + q.uy * q.L, q.Z0 + q.uz * q.L)) for q in H.itertuples()]
 
 
+def _mojado():
+    """Si en la malla dijiste que hay agua estancada o que fluye."""
+    return str((ss.get("agua_malla") or [""])[0]).startswith("Con agua")
+
+
 def _secuencia(d, H, filas=False, entero=False):
     """Tiempos de salida (s): los tuyos si ya los calculaste para este diseño; si no, una secuencia automática. Con varios disparos, solo el primero."""
     seq = ss.get("seq") if ss.get("seq_sig") == d["sig"] else None
@@ -558,7 +563,7 @@ def _secuencia(d, H, filas=False, entero=False):
     if not propia:
         opt = dict(classic=True, qmax=max(25., float(H.kg.max()) + .01), nmax=4, cut_single=True, method=sq.POR_METRO if "t_slot" in H and H.t_slot.notna().all() else "Por filas" if filas else "Heurística", link=1.6, carpio_gap=not filas, simultaneous=d["simult"])
         try:
-            seq, _ = sq.run_sequencing(H, d["fuentes"], opt, sq.SYSTEMS[2], dict(ms_m=25, centro=bool(d["sc"].get("anillo_banco"))), d["rmr"])
+            seq, _ = sq.run_sequencing(H, d["fuentes"], opt, sq.SYSTEMS[2], dict(ms_m=25, centro=bool(d["sc"].get("anillo_banco")) or "orden_c" in H and H.orden_c.max() > 0.5), d["rmr"])
         except Exception as x:  # noqa: BLE001
             st.error(f"No se pudo armar la secuencia: {x}. Calcúlala en «Malla y voladura», pestaña Secuenciamiento.")
             st.stop()
@@ -582,7 +587,7 @@ def _entorno(k, d, h_min, insitu=True):
         prof, kh = macizo.campo(c[1], "prof"), macizo.campo(c[2], "k")
         c = st.columns(4)
         ag = c[0].number_input("Agua sobre el nivel más bajo (m)", 0., 1000., 0., 5., key=f"fe_ag_{k}")
-        moj = c[1].toggle("Taladros con agua", key=f"fe_mo_{k}")
+        moj = c[1].toggle("Taladros con agua", _mojado(), key=f"fe_mo_{k}{int(_mojado())}")
         cj = c[2].toggle(f"Familias de juntas ({len(fam)})", value=bool(fam), disabled=not fam, key=f"fe_ju_{k}")
         con = c[3].toggle(f"Fallas ({len(F)})", value=bool(F), disabled=not F, key=f"fe_fa_{k}", help="Las que ubicaste en «Malla y voladura», pestaña de fallas de esta labor.")
         sv = m["gamma"] * 9.81 * prof / 1000
@@ -875,7 +880,8 @@ def taludes():
         c = st.columns(3)
         hay = c[0].toggle("Hay agua en el banco", key="fe_ha_t")
         fre = c[1].number_input("Profundidad del agua bajo la cresta (m)", 0., 200., 3., .5, key="fe_fr2_t", disabled=not hay)
-        moj = c[2].toggle("Taladros con agua", key="fe_mo_t", help="El agua del espacio entre carga y pared no se comprime como el aire: la pared recibe mucha más presión. Importa sobre todo en el precorte.")
+        w_ = ss.get("agua_sup") in ("est", "flu")
+        moj = c[2].toggle("Taladros con agua", w_, key=f"fe_mo_t{int(w_)}", help="El agua del espacio entre carga y pared no se comprime como el aire: la pared recibe mucha más presión. Importa sobre todo en el precorte.")
         jf = [dict(n=np.array([q.nx, q.ny, -q.nz]), s=float(f.s), largo=0., nom=f.n) for f in fam for q in [M.local(M.N(n=f.n, d=f.d, a=f.a, e=0., x=0., y=0., r=0), S["az"])]]
         ju = jf if cj else []
         _juntas(ju, MALLAS[mal][1] * max(1., p.H / 15), 0)

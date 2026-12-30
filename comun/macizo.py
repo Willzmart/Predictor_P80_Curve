@@ -18,7 +18,7 @@ CAMPOS = dict(
     ucs=(75.0, 1.0, 400.0, 5.0, "σci (MPa)", "Resistencia a compresión de la roca intacta."),
     gamma=(2.75, 1.5, 5.0, 0.01, "Densidad (t/m³)", None),
     q=(1.12, 0.001, 1000.0, 0.1, "Q de Barton", None),
-    e=(35.0, 1.0, 120.0, 1.0, "E (GPa)", None),
+    e=(35.0, 1.0, 200.0, 1.0, "E (GPa)", None),
     st=(0.0, 0.0, 40.0, 0.5, "σt tracción (MPa; 0 = σci/10)", "Se usa en la VPP crítica y en varios criterios de burden."),
     nu=(0.25, 0.05, 0.45, 0.01, "Poisson ν", None),
     vp=(0.0, 0.0, 7000.0, 50.0, "Vp medida (m/s; 0 = estimar con Q)", None),
@@ -37,7 +37,7 @@ CAMPOS = dict(
           "K = 700 y α = 0.7 son de roca dura sueca. La plantilla del curso usa K = 470 y α = 0.94. Calíbralos."),
     hp_a=(0.7, 0.3, 1.5, 0.01, "α (Holmberg–Persson)", None),
     jsf=(0.0, 0.0, 1.0, 0.05, "JSF (0 = según el RMR89)", "Factor de juntas de Carpio, Tabla 01: 1.0 con RMR mayor de 60, 0.9 hasta 40, 0.8 hasta 20 y 0.7 por debajo."),
-    hd=(5.0, 1.0, 10.0, 0.5, "Dureza de Mohs", "Entra en el índice de volabilidad de la voladura de superficie."),
+    hd=(5.0, 1.0, 10.0, 0.5, "Dureza de Mohs", "Entra en el índice de volabilidad (BI) de la voladura de superficie. El P80 usa el módulo y la resistencia, salvo que lo cambies en Análisis."),
     mi=(15.0, 1.0, 40.0, 1.0, "mi (Hoek–Brown)", "Constante de la roca intacta. Orientativo: lutita 6, caliza 10, andesita 25, granito 32. Se usa en taludes."),
     # agua y esfuerzos en las juntas: cuñas de «Diseño de la labor» y «Tajeo y labores (3D)»
     agua=(0, 0, 3, 1, "Agua en las juntas", None),

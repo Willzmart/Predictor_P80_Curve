@@ -136,8 +136,8 @@ def run_avance(section, rock: Rock, drill: Drill, exm: Explosive, exc: Explosive
         adv = cut.advance
         L_face = cut.L
     elif angled:
-        adv = cut.advance
-        L_face = min(Hp, adv + 0.10)
+        L_face = min(Hp, cut.advance + 0.10)
+        adv = min(cut.advance, L_face * o.blast_eff) if o.cut_type in ANGLED_CUTS else cut.advance      # el cuele en ángulo tampoco rompe el 100 % de lo perforado
     else:
         L_face = Hp
         adv = Hp * o.blast_eff

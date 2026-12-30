@@ -25,24 +25,40 @@ labor_ui.EJES["Tajeo"] = ("**x** crece hacia la caja techo, **y** sigue el rumbo
                           "La posición inicial supone que mapeaste la falla en el arranque de la primera labor de la tabla.")
 
 
-def _veta():
+def _de_malla():
+    """El tajeo que diseñaste en «Malla y voladura», si lo hay y quieres usarlo."""
+    ss = st.session_state
+    T = ss.get("tajeo_malla")
+    if not T:
+        return {}
+    usar = st.toggle("Partir del tajeo diseñado en Producción", True, help="Trae la potencia, el buzamiento, el largo, el alto y la galería de «Malla y voladura». Puedes cambiar cualquier valor aquí; si cambias la malla, los campos se actualizan.")
+    if usar:
+        st.caption(f"De la malla: {T['pot']:.1f} m de potencia, {T['L']:.0f} m de largo y {T['H']:.0f} m de alto" + (f", con {T['buz']:.0f}° de buzamiento." if T.get("buz") else "."))
+        st.page_link(ss._pags["malla"], label="Cambiar en Malla y voladura", icon=":material/grid_on:")
+    return T if usar else {}
+
+
+def _veta(T):
+    lim = lambda k, a, b, d: float(min(max(T.get(k) or d, a), b))
     with st.expander("1 · Veta y tajeo", expanded=True):
         cc = st.columns(3)
         met = cc[0].selectbox("Método de minado", tj.METODOS, help="Con ingreso de personal se sostienen la corona y las cajas con pernos. Sin ingreso, solo con cables desde las galerías.")
         cam = met == tj.METODOS[2]
-        dd = cc[1].number_input("Dirección de avance del tajeo (°)" if cam else "Dirección de buzamiento de la veta (°)", 0., 360., float(macizo.valor("rumbo") + (0 if cam else 90)) % 360, 5.,
+        dd = cc[1].number_input("Dirección de avance del tajeo (°)" if cam else "Dirección de buzamiento de la veta (°)", 0., 360., float(T["dd"]) if T.get("dd") is not None and not cam else float(macizo.valor("rumbo") + (0 if cam else 90)) % 360, 5.,
                                 help="Azimut. El rumbo de la veta es 90° menos.")
-        buz = 90. if cam else cc[2].number_input("Buzamiento de la veta (°)", 35., 90., 65., 1.)
+        buz = 90. if cam else cc[2].number_input("Buzamiento de la veta (°)", 35., 90., lim("buz", 35, 90, 65.), 1.)
         cc = st.columns(4)
-        pot = cc[0].number_input("Ancho de la cámara (m)" if cam else "Potencia de minado (m)", .8, 40., 6. if cam else 3., .1, help="Perpendicular a las cajas.")
-        L = cc[1].number_input("Largo (m)" if cam else "Longitud en el rumbo (m)", 3., 200., 30., 1.)
-        H = cc[2].number_input("Alto abierto (m)", 2., 120., 40. if met == tj.METODOS[0] else 4., .5, help="Vertical, sin contar lo ya rellenado.")
+        pot = cc[0].number_input("Ancho de la cámara (m)" if cam else "Potencia de minado (m)", .8, 40., 6. if cam else lim("pot", .8, 40, 3.), .1, help="Perpendicular a las cajas.")
+        L = cc[1].number_input("Largo (m)" if cam else "Longitud en el rumbo (m)", 3., 200., lim("L", 3, 200, 30.), 1.)
+        H = cc[2].number_input("Alto abierto (m)", 2., 120., lim("H", 2, 120, 40.) if met == tj.METODOS[0] else 4., .5, help="Vertical, sin contar lo ya rellenado.")
         rel = cc[3].number_input("Relleno debajo (m)", 0., 200., 10., .5) if met == tj.METODOS[1] else 0.
     return met, (dd % 360 if cam else (dd - 90) % 360), buz, pot, L, H, rel
 
 
-def _labores(met, rumbo, buz, pot, L, H, rel):
+def _labores(met, rumbo, buz, pot, L, H, rel, T):
     M = st.session_state.get("malla") or {}
+    if T.get("gal"):
+        M = dict(tipo=T["gal"][0], ancho=T["gal"][1], alto=T["gal"][2])
     with st.expander("2 · Labores", expanded=False):
         cc = st.columns(4)
         tipo = cc[0].selectbox("Tipo de galería", GALLERY_TYPES, index=GALLERY_TYPES.index(M["tipo"]) if M.get("tipo") in GALLERY_TYPES else 1)
@@ -215,9 +231,10 @@ def _caja(t, g, o):
 def render():
     st.title("Tajeo y labores")
     st.caption("Dibuja el tajeo con sus labores, corta todo con tus juntas y fallas, busca las cuñas y propone el sostenimiento de cada parte.")
-    met, rumbo, buz, pot, L, H, rel = _veta()
+    T = _de_malla()
+    met, rumbo, buz, pot, L, H, rel = _veta(T)
     t = tj.tajeo(met, L, H, pot, buz, rel)
-    tipo, filas = _labores(met, rumbo, buz, pot, L, H, rel)
+    tipo, filas = _labores(met, rumbo, buz, pot, L, H, rel, T)
     ls = [tj.labor(*q, tipo, rumbo, t) for q in filas]
     fams, fal, pers = _estructuras(ls, rumbo)
     m, o = _macizo(t, any(f.get("c") for f in fams + fal))

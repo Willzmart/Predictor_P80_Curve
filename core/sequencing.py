@@ -276,9 +276,14 @@ def run_sequencing(holes, sources, opt, system, cfg, RMR=50):
     gap = cfg.get("ms_m", 25) * float(h.L.median())
     t, num = detonator_times(period, system, cfg, cut_mask=out.cuele.values, min_gap_ms=gap if opt.get("carpio_gap") else 0)
     if opt.get("method") == "Por filas":
-        en_fila = out.x if not cfg.get("centro") else out.Y0.abs().round(3)      # abanico sobre un banco: del centro hacia los pilares
+        abanico = cfg.get("centro") and "orden_c" in out and out.orden_c.notna().all()
+        en_fila = out.x if not cfg.get("centro") else out.orden_c if abanico else out.Y0.abs().round(3)      # del centro hacia los pilares o las cajas
         rank = en_fila.groupby(out.periodo).rank(method="first").values - 1
         t = (period - 1) * cfg.get("row_ms", 75) + rank * cfg.get("hole_ms", 10)
+        if abanico:                                                        # un anillo sale cuando terminó el anterior
+            n_ = pd.Series(period).groupby(period).size()
+            ini = ((n_ - 1) * cfg.get("hole_ms", 10) + cfg.get("row_ms", 75)).cumsum().shift(fill_value=0)
+            t = pd.Series(period).map(ini).to_numpy() + rank * cfg.get("hole_ms", 10)
         num = period
     if por_metro:
         t, num = h.t_slot.to_numpy(float), period

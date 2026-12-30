@@ -126,6 +126,7 @@ class ProdOptions:
     stv: float = 100.0            # potencia relativa por volumen (ec. 6.3)
     Kb: float = 30.0              # Ash
     fan_stem: str = FAN_STEMMING[0]
+    c_boca: float = 0.5              # abanicos de taladros largos: la carga empieza donde los taladros vecinos se separan c_boca·S
     drill: DrillSetup | None = None   # labor de perforación, pivote y carrusel (taladros largos)
     Lmax_ft: float = 102.0        # capacidad de perforación del equipo de taladros largos (Simba)
     dip_side: float = 1.0         # taladros paralelos inclinados: +1 hacia −y, −1 hacia +y
@@ -156,6 +157,9 @@ class ProdOptions:
     desde: str = DESDE[0]
     trazado: str = TRAZADOS[0]
     una_galeria: bool = False          # frente ciego: solo existe la galería inferior (taladros largos y VCR); arriba queda roca
+    ensanche_fan: bool = True          # taladros largos: si el tajeo es más ancho que la galería, abanicos que llevan la cámara slot hasta las cajas
+    agua_fondo: float = 0.0            # carga combinada: metros de agua en el fondo, que se cargan con ex_fondo
+    ex_fondo: Explosive | None = None
     f_reb: float = 1.0                # VCR invertido: altura de rebanada / D_o (Liu y otros, 2018, usaron 0.93 a 1.0)
     h_head: float = 4.0                # cámaras y pilares: altura de la galería piloto sobre el banco
     piloto: DrillSetup | None = None   # galería piloto más angosta que la cámara; None = todo el ancho
@@ -802,7 +806,7 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
                 memo[k] = trazar_anillo(partes, cz, S, o.trazado)
                 memo[k][0].sec = seccion(xk, 0.0).exterior.coords
             a, comp = memo[k]
-            kg = 0.0
+            kg, cargado = 0.0, []
             for j, (b0, f0, tipo, piv, sube) in enumerate(a.taladros):
                 L = math.dist(b0, f0)
                 if tipo == "paralelo":
@@ -811,7 +815,7 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
                     ve = [q for q in a.taladros if q[4] == sube and q is not a.taladros[j]]
                     an = lambda q: math.atan2(q[1][1] - q[0][1], q[1][0] - q[0][0])
                     da = min([abs((an(q) - an(a.taladros[j]) + math.pi) % (2 * math.pi) - math.pi) for q in ve] or [0.5])
-                    s0 = max(1.0, min(0.6 * L, 0.5 * S / max(da, 1e-3)))
+                    s0 = max(1.0, min(0.6 * L, o.c_boca * S / max(da, 1e-3)))
                     s0 = min(0.75 * L, s0 * 1.35) if j % 2 else s0
                     lb = L / 5
                     cargas = [(s0, L, q)] if o.full_column else [(s0, max(s0, L - lb), o.col_ratio * q), (max(s0, L - lb), L, q)]
@@ -823,10 +827,12 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
                     tacos = [(0.0, cargas[0][0])] + [q_ for q_ in tacos if q_[0] > 0] if cargas else [(0.0, L)]
                 ux, uz = (f0 - b0) / L
                 add("Primera fila" if i == 0 else "Producción", i, f0[0], f0[1], x + b0[1] * math.sin(beta), b0[0], b0[1] * math.cos(beta), (uz * math.sin(beta), ux, uz * math.cos(beta)), L, cargas, tacos, B, S)
+                rows[-1]["orden_c"] = _del_centro(b0, f0, cz)
                 kg += sum((s1 - s0_) * q_ for s0_, s1, q_ in cargas)
+                cargado += [(b0 + (f0 - b0) * (s0_ / L), b0 + (f0 - b0) * (s1 / L)) for s0_, s1, _ in cargas]
                 if i == 0:
                     lines2d.append(([b0[0], f0[0]], [b0[1], f0[1]]))
-            ani.append(dict(i=i + 1, x=x, tipo=a.tipo, n=len(a.taladros), m=a.metros, kg=kg, cobertura=a.cobertura, choque=a.choque, lmax=a.lmax, taladros=a.taladros, seccion=list(seccion(k / t if abs(t) > 1e-9 else 0.0).exterior.coords),
+            ani.append(dict(i=i + 1, x=x, cob_carga=_cubre(Polygon(a.sec), cargado, S), tipo=a.tipo, n=len(a.taladros), m=a.metros, kg=kg, cobertura=a.cobertura, choque=a.choque, lmax=a.lmax, taladros=a.taladros, seccion=list(seccion(k / t if abs(t) > 1e-9 else 0.0).exterior.coords),
                             comparacion=[(q.pedido, q.tipo, len(q.taladros), q.metros, q.cobertura, q.lmax) for q in comp], socava=_socava(inf.poly, *(c * -H / 2 + t * x + g_ * wh / 2 for g_ in (-1, 1)))))
         P["anillos"] = ani
         P["techo_izq"] = c > 0 if abs(c) > 0.02 else (o.domains is None or o.domains.hw_side < 0)
@@ -889,6 +895,9 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
         nb = max(1.0, float(np.mean([q["n"] for q in ani])))
         frag = dict(B=B, S=S, q=q, Lc=max(Qr / nb / max(q, 1e-6), 0.1), H=Lm, limit=Bm, K_override=max(Qr, 1e-3) / (B * ar))
         res.p["fan_note"] = "La malla cambia a lo largo del taladro cuando hay abanico; Kuz-Ram usa el espaciamiento de fondo y la carga media por anillo."
+        if any(q["tipo"] != "Paralela" for q in ani):              # la boca sin carga de un abanico queda cubierta por los taladros vecinos: no cuenta como taco de banco
+            frag["cob"] = max(0.1, float(np.mean([q["cob_carga"] for q in ani])))
+            res.p["fan_note"] += f" En la uniformidad n, en vez de la fracción cargada del taladro ({frag['Lc'] / Lm:.2f}) entra la parte de la sección que cubren las cargas ({frag['cob']:.2f}): cerca de la boca los taladros se juntan y la roca sin carga la rompen los vecinos."
         xlabel, ylabel = "Ancho del tajeo y (m)", "Altura z (m)" if kz < 1.001 else "Distancia en el plano del anillo z' (m)"
     elif m == PROD_METHODS[3]:  # VCR
         Qs = 1.5 * math.pi * D ** 3 * ex.rho * 1000
@@ -1123,6 +1132,8 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
     o._ex_bulk_em = bool(ex.granel and "ANFO" not in ex.name)
     if o.domains is not None and o.domains.on and m in DOMAIN_METHODS and rows:
         res.p["domains"] = apply_domains(rows, o, PROD_METHODS, o.domains, rock, ex.w_cart, lg, res.warnings)
+    if o.ex_fondo is not None and o.agua_fondo > 0 and rows:
+        P["kg_fondo"] = _combinar(rows, o, lg)
     res.holes = finalize_holes(rows, order)
     charge_warnings(res)
     Lmax = float(res.holes.L.max()) if len(res.holes) else 0.0
@@ -1239,12 +1250,41 @@ def _run(rock: Rock, ex: Explosive, o: ProdOptions, cost=None) -> Result:
             "La malla sale cerrada; con explosivo a granel o cartuchos más gruesos se abre."))
     res.frag = dict(B=frag["B"], S=frag["S"], q=frag["q"], Lc=max(frag["Lc"], 0.2), H=frag["H"], d_mm=o.D_mm,
                     W=o.e_coll + o.alpha * frag["H"], rws=ex.rws * 100, modo="optimizar", B_limit=frag["limit"],
-                    K_override=frag.get("K_override"), zona="producción")
+                    K_override=frag.get("K_override"), cob=frag.get("cob"), zona="producción")
     return res
 
 
+def _del_centro(b, f, cz):
+    """Orden de un taladro dentro del anillo: 0 es el que sigue el eje de la veta y crece hacia las cajas."""
+    v = np.asarray(f, float) - np.asarray(b, float)
+    e = np.array([cz, 1.0]) / math.hypot(cz, 1)
+    a = math.acos(min(1.0, abs(float(v @ e)) / max(float(np.hypot(*v)), 1e-9)))
+    if float(v @ e) * v[1] < 0:                                      # más allá de la perpendicular a la veta
+        a = math.pi - a
+    return round(10 * a + 0.1 * abs(float(b[0]) - cz * float(b[1])), 4)
+
+
+def _combinar(rows, o, lg):
+    """Fondo mojado con explosivo resistente y el resto con el de la malla. Devuelve los kg del fondo."""
+    q2, kg2, n = o.ex_fondo.q_lineal(o.D_mm / 1000), 0.0, 0
+    for r in rows:
+        if r["grupo"] < 0 or r["uz"] > -0.3 or not r["cargas"]:
+            continue
+        s = r["L"] - (o.agua_fondo + MARGEN_AGUA) / abs(r["uz"])
+        c = [(a, min(b, s), q) for a, b, q in r["cargas"] if min(b, s) - a > 0.02] + [(max(a, s), b, q2) for a, b, q in r["cargas"] if b - max(a, s) > 0.02]
+        kg2 += sum((b - a) * q2 for a, b, _ in c if a >= s - 1e-9)
+        r["cargas"], r["kg"], n = c, float(sum((b - a) * q for a, b, q in c)), n + 1
+    F = "2d. Agua en los taladros"
+    lg.add(F, "Carga combinada", "—", f"{n} taladros", "", f"{o.ex_fondo.name} en el fondo y el explosivo de la malla arriba")
+    lg.add(F, "Tramo con explosivo resistente", "—", o.agua_fondo + MARGEN_AGUA, "m", f"agua medida + {MARGEN_AGUA:.1f} m de margen (criterio propio)")
+    lg.add(F, "Explosivo resistente", "Q₂", kg2, "kg", "toda la malla dibujada")
+    return kg2
+
+
+MARGEN_AGUA = 0.5
+FAN_SLOT = "Slot: ensanche en abanico"
 SLOT_ZONES = ["Slot: arranque", "Slot: cuadrante 1", "Slot: cuadrante 2", "Slot: cuadrante 3", "Slot: franqueo",
-              "Slot: destroza", "Slot: contorno", "Slot: ensanche"]
+              "Slot: destroza", "Slot: contorno", "Slot: ensanche", FAN_SLOT]
 
 
 def _vcr_ciego(res, o, D, Qs, Do, X, S, add, rows, fase, lg):
@@ -1397,6 +1437,70 @@ def _slot_ciego(res, so, H):
                             + (f"Con {n} vacíos de {so.D2_mm:.0f} mm se llega." if n <= 7 else "Usa vacíos más grandes."))
 
 
+def _ensanche_abanico(res, rock, ex, o, so, hs, rows, W, W0, yc, thick, H, lg):
+    """Abanicos dentro del espesor de la cámara slot: cada taladro rompe de costado hacia la cámara, del centro hacia las cajas (Henning y otros, 2001, fig. 5)."""
+    c, _, wh, kx = veta(o)
+    beta = math.atan(kx)
+    kz, D = 1 / math.cos(beta), o.D_mm / 1000
+    cz, q = c / kz, ex.q_lineal(D)
+    ds, di = replace(o.drill or DrillSetup(), full_width=False), o.other or DrillSetup()
+    di = replace(di, pivot_h=ds.pivot_h, car_w=ds.car_w, car_h=ds.car_h, car_dz=ds.car_dz)
+    ai = di.section().polygon.bounds[3]
+    sup, inf = _Puesto(ds, c * H / 2 + ds.drift_y, H * kz, kz, False), _Puesto(di, -c * H / 2 + di.drift_y, -ai * kz, kz, True)
+
+    def sec(a, b):
+        f = lambda z: c * (z - H / 2)
+        return Polygon([(f(a) - wh / 2, a * kz), (f(a) + wh / 2, a * kz), (f(b) + wh / 2, b * kz), (f(b) - wh / 2, b * kz)])
+    B, S = res.p["largos"]["B"], res.p["largos"]["S"]
+    Be = F_ENSANCHE * B
+    n = max(2, math.ceil(thick / S))
+    partes = {DESDE[0]: [(sec(0.0, H), sup)], DESDE[1]: [(sec(0.0, H), inf)], DESDE[2]: [(sec(H / 2, H), sup), (sec(0.0, H / 2), inf)]}[o.desde]
+    a, _ = trazar_anillo(partes, cz, Be, TRAZADOS[3])
+    lado = lambda p: p[0] - (yc + cz * (p[1] - H * kz))              # distancia al eje de la cámara
+    todo = sec(0.0, H)
+    T = []
+    for b0, f0, _, _, sube in a.taladros:
+        if abs(lado(f0)) < W / 2 + 0.25 * Be:
+            continue
+        L, u = math.dist(b0, f0), (np.asarray(f0) - b0) / math.dist(b0, f0)
+        g = todo.intersection(LineString([b0, f0]))
+        s0 = Point(b0).distance(g) if not g.is_empty else L
+        dl = lado(f0) - lado(b0)
+        if abs(lado(b0)) < W / 2 and abs(dl) > 1e-6:                   # dentro de la cámara no lleva carga
+            s0 = max(s0, L * (math.copysign(W / 2, lado(f0)) - lado(b0)) / dl)
+        ve = [math.acos(max(-1.0, min(1.0, float(u @ ((np.asarray(q_[1]) - q_[0]) / math.dist(q_[0], q_[1])))))) for q_ in a.taladros if q_[4] == sube and q_[1] is not f0]
+        s0 = min(max(s0 + 0.3, 0.5 * Be / max(min(ve or [0.5]), 1e-3)), 0.75 * L)
+        T.append((_del_centro(b0, f0, cz), b0, f0, u, L, s0))
+    if not T:
+        return None
+    T.sort(key=lambda t: t[0])
+    t0 = float(hs.t_slot.max()) if "t_slot" in hs and hs.t_slot.notna().any() else None
+    kg = 0.0
+    for k, (oc, b0, f0, u, L, s0) in enumerate(T):
+        for j in range(n):
+            x = -thick + (j + 0.5) * thick / n
+            rows.append(new_hole(FAN_SLOT, -20 + len(SLOT_ZONES) - 1, float(f0[0]), float(f0[1]), x + b0[1] * math.sin(beta), b0[0], b0[1] * math.cos(beta), (u[1] * math.sin(beta), u[0], u[1] * math.cos(beta)),
+                                 L, s0, [(s0, L, q)], o.D_mm, ex.label(), Be, thick / n, q, w_cart=ex.w_cart, tacos=[(0.0, s0)]))
+            rows[-1]["orden_c"] = oc
+            if t0 is not None:
+                rows[-1]["t_slot"] = round(t0 + 100 * (k + 1) + 25 * j)
+            kg += rows[-1]["kg"]
+    m = n * sum(t[4] for t in T)
+    V = max(W0 - W, 0.0) * H * thick
+    F = "0a. Ensanche en abanico hasta las cajas"
+    for r in (("Abanicos en el espesor de la cámara", "n", n, "", f"uno cada {thick / n:.2f} m, no más que S"), ("Taladros por abanico, los dos lados", "—", len(T), "", "solo los que rompen fuera de la cámara"),
+              ("Burden lateral en el fondo", "B_e", Be, "m", f"{F_ENSANCHE}·B: el ensanche va más cargado que la producción, como en Bousquet 2 (0.85 contra 0.4 a 0.7 kg/t)"),
+              ("Roca que abre", "V", V, "m³", "(ancho del tajeo − cámara) × alto × espesor"), ("Consumo del ensanche", "CE", kg / (V * rock.rho) if V else 0.0, "kg/t", "Henning y otros (2001) usan 0.85 en el slot"),
+              ("Salida", "—", "del centro hacia las cajas", "", "en el mismo disparo de la cámara, después de ella" + (": 100 ms entre un taladro y el siguiente, 25 ms entre abanicos (criterio propio)" if t0 is not None else ""))):
+        lg.add(F, *r)
+    res.warnings.append("Ensanche del slot en abanico: perfóralo y cárgalo antes de abrir la cámara, y dispáralo en el mismo disparo o desde una galería que siga en pie. Con la cámara abierta, "
+                        + ("esa zona queda bajo el tajeo." if o.desde == DESDE[1] else "el piso de la galería ya no está ahí."))
+    return dict(kg=kg, n=n * len(T), m=m, planos=n, V=V, Be=Be)
+
+
+F_ENSANCHE = 0.8
+
+
 def _add_slot(res, rock, ex, o: ProdOptions, rows, order, scene, lg, outline, lines2d):
     """Chimenea slot (cara libre inicial) en el extremo del tajeo, con ensanche de caja a caja; las filas o
     anillos de producción salen hacia ella con su propio burden y espaciamiento."""
@@ -1428,8 +1532,10 @@ def _add_slot(res, rock, ex, o: ProdOptions, rows, order, scene, lg, outline, li
         side = o.dip_side
     from dataclasses import replace as _rep
     W0 = W
+    fan_ = False
     if m == LARGOS:
         W = min(W, a_g)
+        fan_ = o.ensanche_fan and so.widen and W0 > W + 0.5
     elif m == PROD_METHODS[2]:                  # desde la galería solo se ensancha su propio ancho; el resto lo abren los anillos
         W = min(W, (o.drill or DrillSetup(width=o.drift_w, height=o.drift_h)).section().floor_width)
     a_t = min(so.a, W)                          # dimensión transversal de la chimenea: no más que el tajeo
@@ -1463,12 +1569,13 @@ def _add_slot(res, rock, ex, o: ProdOptions, rows, order, scene, lg, outline, li
     if m in ANILLO:
         rl["x"], rl["y"] = rl["Y0"], base + H / 2
     F = "0. Chimenea slot (cara libre inicial)"
+    ab = _ensanche_abanico(res, rock, ex, o, so2, hs, rows, W, W0, yc, thick, H, lg) if fan_ else None
     lg.add(F, "Chimenea slot", "a × b × H", f"{so2.a:.2f} × {so2.b:.2f} × {H:.1f}", "m",
            f"en x = {xc:.2f} m; {'ensanchada' if widen else 'sin ensanche'}")
     if widen:
         lg.add(F, "Cámara slot (ensanche)", "—", f"{W:.1f} × {thick:.1f} m", "", "de caja a caja, previa a la producción" if W0 <= W + 0.05 else
-               f"solo el ancho de la galería; los primeros anillos abren hasta los {W0:.1f} m del tajeo")
-        if W0 > W + 0.05:
+               f"el ancho de la galería; {ab['planos']} abanicos la llevan hasta los {W0:.1f} m del tajeo" if ab else f"solo el ancho de la galería; los primeros anillos abren hasta los {W0:.1f} m del tajeo")
+        if W0 > W + 0.05 and not ab:
             res.warnings.append(f"La cámara slot mide {W:.1f} m, el ancho de la galería, y el tajeo {W0:.1f} m. Los taladros laterales de los primeros anillos salen más confinados: "
                                 "dispáralos anillo por anillo, del centro hacia las cajas.")
     lg.add(F, "Cuele y voladura", "—", f"{so2.cut.split(' (')[0]} · {so2.blast}", "", "")
@@ -1480,17 +1587,22 @@ def _add_slot(res, rock, ex, o: ProdOptions, rows, order, scene, lg, outline, li
         res.warnings += [w for w in sr.warnings if w.startswith(("Chimenea muy confinada", "Pocos vacíos", "La malla blindada"))]
         lg.add(F, "Confinamiento / relación de vacío", "—", f"{i_['cf']:.1f} / {i_['vr']:.0f} %", "", f"probado: hasta 3 y cerca de {i_['req']:.0f} % (Chandrakar y otros, 2023)")
         lg.add(F, "Duración del disparo", "—", i_["dur"], "s", f"{50 if i_['ciega'] else 22} ms por metro entre los primeros taladros; {i_['ini']} iniciador(es) por taladro")
+    if ab and res.p.get("slot_info") and "t_slot" in rows[-1]:
+        res.p["slot_info"]["dur"] = rows[-1]["t_slot"] / 1000
     lg.add(F, "Explosivo de la chimenea slot", "Q", float(hs.kg.sum()), "kg", "voladura previa, aparte de la producción")
     lg.add(F, "Primera fila de producción", "—", "hacia la cara libre del slot (x = 0)", "",
            "el burden y el espaciamiento de producción se miden desde el slot")
     for w in sr.warnings:
         res.warnings.append("Chimenea slot: " + w)
-    res.p["slot"] = dict(kg=float(hs.kg.sum()), n=len(hs), n_rel=len(rl), drill=float(hs.L.sum() + rl.L.sum()),
+    e_ = ab or dict(kg=0.0, n=0, m=0.0)
+    res.p["slot"] = dict(kg=float(hs.kg.sum()) + e_["kg"], n=len(hs) + e_["n"], n_rel=len(rl), drill=float(hs.L.sum() + rl.L.sum()) + e_["m"],
                          thick=thick, widen=widen, H=H)
     x0, x1 = -thick, 0.0
     cot = math.cos(math.radians(dip)) / math.sin(math.radians(dip)) if dip < 89.99 else 0.0
     yA, yB = (yc - W / 2, yc + W / 2) if widen else (yc - so2.a / 2, yc + so2.a / 2)
     shs = side * H * cot
+    if ab:                                      # la cara libre llega a las cajas
+        yA, yB = c * H / 2 - W0 / 2, c * H / 2 + W0 / 2
     scene["slot_sec"] = [(yA, base + H), (yB, base + H), (yB - shs, base), (yA - shs, base), (yA, base + H)]
     if scene.get("drifts3d"):     # las galerías también cubren el tramo del slot
         scene["drifts3d"] = [(t[0], min(t[1], x0), *t[2:]) for t in scene["drifts3d"]]

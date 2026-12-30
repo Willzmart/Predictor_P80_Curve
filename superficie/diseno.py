@@ -21,7 +21,7 @@ DEF = dict(
     incB=None, angPre=None, lpre=None, dbp=.4, buf=True, bfB=.65, bfS=.65, bfQ=.5, bufA=False, pre=True, sPre=10, adPre=False,
     adel=110, gp=None, adp="", ad=1, pt=9, sal="v", trb=50, trf=125, dist=500, Kv=1400, nv=1.6, frec=15, nor="us", W=.3, fA=1,
     Kh=447.87, ah=.886, tol=.3, pD=18, pc=.75, pf=1.1, pi=35, az=180, Mb=1, cono=25, autoL=True, corta=True, mover=True, mar=.5,
-    tal=70, Ht=12, phj=32, cj=0, cap=150, fso=1.5, jun=[], fal=[], lm=None, emp=6, rpm=80, vpen=None, tm=8, ut=65, med={}, obj=45)
+    tal=70, Ht=12, phj=32, cj=0, cap=150, fso=1.5, jun=[], fal=[], lm=None, emp=6, rpm=80, vpen=None, tm=8, ut=65, med={}, obj=45, agua="", hw=1, hf=True)
 
 LIM = dict(
     angPre=(0, 90), lpre=(.5, 300), cara=(40, 90), b1=(.5, 20), dbp=(.2, 1), bfB=(.4, 1), bfS=(.4, 1), bfQ=(.2, 1), sPre=(5, 20),
@@ -33,7 +33,7 @@ LIM = dict(
     Kv=(1, 1e5), nv=(.3, 4), frec=(1, 200), W=(0, 3), fA=(.3, 3), Kh=(1, 1e5), ah=(.2, 3), tol=(0, 3), pD=(0, 1e4), pc=(0, 1e4),
     pf=(0, 1e4), pi=(0, 1e5), emp=(1, 12), rpm=(20, 200), vpen=(.1, 300), tm=(0, 120), ut=(5, 100), az=(0, 360), Mb=(.1, 5),
     cono=(10, 45), mar=(0, 3), tal=(30, 89), Ht=(2, 300), phj=(5, 60), cj=(0, 500), cap=(10, 2000), fso=(1, 3), rmr=(0, 100),
-    gsi=(0, 100), obj=(1, 500))
+    gsi=(0, 100), obj=(1, 500), hw=(.1, 60))
 
 # n nombre, g grupo, r referencia, d descripción, f campos propios, oc campos ocultos
 INF = {
@@ -381,6 +381,58 @@ def resumen_contorno(S, R):
     return o
 
 
+# ---------------------------------------------------------------- agua en los taladros
+MARGEN = .5                                                       # m de explosivo resistente sobre el agua (criterio propio)
+REEMPLAZO = dict(anfo="emu", ha37="ha73", ha55="ha73")
+
+
+def agua_mal(S, R):
+    """[(texto, grave)] sobre los explosivos de producción con el agua declarada."""
+    if not S.get("agua"):
+        return []
+    e = {q.n: q for h in R.todos if not h.pc for q in [s.e for s in h.t.segs]} if S["agua"] != "est" else \
+        {s.e.n: s.e for h in R.todos if not h.pc for s in h.t.segs if s.b > h.t.L - S["hw"] + .05}
+    o = []
+    for n, q in e.items():
+        if q.agua < 1:
+            o.append((f"{n} queda en contacto con el agua y no la resiste." + (" Carga y dispara enseguida, o cambia de explosivo." if S["agua"] == "hum" else " En pruebas en tubo, con 150 mm de agua ninguna mezcla con 40 % o menos de "
+                      "emulsión detonó con el cebo al fondo (Schettler y Brashear, 1996)."), S["agua"] != "hum"))
+        elif q.agua == 1 and S["agua"] != "hum":
+            o.append((f"{n} aguantó una hora en agua en las pruebas de Schettler y Brashear (1996). Si va a esperar días, usa 70/30 o emulsión.", False))
+        if q.agua and q.rho <= 1 and S["agua"] == "est":
+            o.append((f"{n} flota: pesa {fx(q.rho, 2)} g/cm³.", True))
+    return o
+
+
+def con_agua(S, combinada=False):
+    """Copia del diseño con explosivos aptos y la malla recalculada. combinada: emulsión en el tramo con agua y el explosivo actual arriba."""
+    T = copy.deepcopy(S)
+    if combinada:
+        T["fon"] = "emu"
+        met = T["met"]
+        if met:
+            usar(T, met)
+        T["lf"] = M.r(max(T["lf"], T["hw"] + MARGEN), 1)
+        T["met"] = ""
+        return T
+    T["col"] = REEMPLAZO.get(T["col"], T["col"])
+    if T["fon"]:
+        T["fon"] = REEMPLAZO.get(T["fon"], T["fon"])
+    usar(T, T["met"] or "manual")
+    return T
+
+
+def fila_agua(nombre, S):
+    R = calcular(S)
+    if not R.ok:
+        return None
+    t = R.t
+    pre = lambda k: S["pf"] if k in ("emu", "ha73") else S["pc"]
+    c = (S["pD"] * t.L + t.Qc * pre(S["col"]) + t.Qf * pre(S["fon"] or "anfo")) / t.V
+    return {"Caso": nombre, "Columna": R.p.col.n, "Fondo": R.p.fon.n if R.p.fon else "", "B × S (m)": f"{fm(R.p.B)} × {fm(R.p.S)}", "Carga de fondo (m)": round(t.lf, 1), "kg por taladro": round(t.Q, 1),
+            "Consumo (kg/m³)": round(R.kgm3, 2), "Energía (MJ/m³)": round(t.MJ / t.V, 2), "Perforación (m/m³)": round(t.L / t.V, 3), "Perforación y explosivo (US$/m³)": round(c, 2)}
+
+
 def avisos_diseno(S, R):
     """[(texto, es_grave)]"""
     s, p, a, D, m = N(S), R.p, [], S["D"] / 1000, M.MOD[S["mod"]]
@@ -396,6 +448,7 @@ def avisos_diseno(S, R):
     if m.ce:
         x(not m.ce[0] <= R.kgm3 <= m.ce[1], f"Consumo específico de {fx(R.kgm3, 2)} kg/m³, fuera del rango {fx(m.ce[0], 2)} a {fx(m.ce[1], 2)} para este trabajo.", 1)
     T = min(f["T"] for f in p.filas) if p.filas else s.T
+    a += agua_mal(S, R)
     if m.Tm:
         x(T / D < m.Tm - .5, f"Taco de {fx(T / D, 0)} diámetros, menos de {m.Tm}: aumentan la onda aérea y las proyecciones.", 1)
     if p.filas is None and not p.sinCara and not p.zan:
@@ -723,7 +776,7 @@ def abrir(texto):
             S[k] = str(v)[:80]
         else:
             S[k] = int(_num(v)) if math.isfinite(_num(v)) else d
-    for k, ops in dict(col=M.EXP, fon=[*M.EXP, ""], adp=("", "sup", "med", "fon"), sal=("v", "lat", "fila"), nor=("us", "d1", "d2", "d3"), met=[*METODOS, ""]).items():
+    for k, ops in dict(col=M.EXP, fon=[*M.EXP, ""], adp=("", "sup", "med", "fon"), sal=("v", "lat", "fila"), nor=("us", "d1", "d2", "d3"), met=[*METODOS, ""], agua=("", "hum", "est", "flu")).items():
         if S[k] not in ops:
             S[k] = DEF[k]
     S["maq"], S["oR"], S["qe"], S["qf"] = min(max(S["maq"], 0), 7), min(max(S["oR"], 0), 2), min(max(S["qe"], 0), 2), min(max(S["qf"], 0), 1)

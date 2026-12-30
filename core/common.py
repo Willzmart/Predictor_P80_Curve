@@ -157,6 +157,7 @@ class Explosive:
     L_cart: float = 0.3048     # m
     granel: bool = False
     E_MJkg: float = 0.0        # energía (MJ/kg); 0 → RWS·3.82
+    agua: int = 2              # resistencia al agua: 0 ninguna, 2 buena
     atacado: float = 1.0       # longitud confinada / nominal del cartucho (0.8 en las plantillas del curso [TL])
 
     @property
@@ -193,13 +194,34 @@ class Explosive:
         return self.name if self.granel else f"{self.name} {self.cart}"
 
 
+# ---------------------------------------------------------------- agua en los taladros
+AGUA_MALLA = ["Secos", "Húmedos (paredes mojadas)", "Con agua estancada", "Con agua que fluye"]
+SIN_RESISTENCIA = ("ANFO (granel)", "Examon P (granel)", "Examon V (granel)")          # agentes a base de nitrato suelto
+
+
+def problemas_agua(ex, cond, hacia_abajo=False):
+    """[(texto, impide usarlo)] del explosivo con esa condición de agua."""
+    k, o = AGUA_MALLA.index(cond), []
+    if k and ex.agua < 1:
+        o.append((f"{ex.name} no resiste el agua." + (" Falla cuando el agua pasa de cerca de 10 % en peso (Hustrulid, citado por Segura y otros, 2026): cárgalo y dispara enseguida, o cambia de explosivo." if k == 1 else
+                                                      " En las pruebas de Schettler y Brashear (1996), 75 mm de agua bastaron para que no detonara con el cebo al fondo."), k > 1))
+    if k == 2 and hacia_abajo and ex.agua and ex.rho <= 1.0:
+        o.append((f"{ex.name} pesa {ex.rho:.2f} g/cm³, igual o menos que el agua: flota y la columna queda cortada.", True))
+    return o
+
+
+def explosivo_apto(ex):
+    """El que lo reemplaza con agua: a granel, emulsión; en cartucho, Emulnor 1000 del mismo tamaño."""
+    return make_explosive("Emulsión a granel") if ex.granel else make_explosive("Emulnor 1000", ex.cart if ex.cart in CARTRIDGES else None)
+
+
 def make_explosive(name, cart=None, custom=None) -> Explosive:
     if name == "Personalizado" and custom:
         return Explosive(**custom)
     e = EXPLOSIVES[name]
     if e["granel"]:
         return Explosive(name=name, vod=e["vod"], rho=e["rho"], rws=e["rws"], cart="granel", w_cart=0.0,
-                         L_cart=1.0, granel=True, E_MJkg=e.get("E", 0.0))
+                         L_cart=1.0, granel=True, E_MJkg=e.get("E", 0.0), agua=0 if name in SIN_RESISTENCIA else 2)
     cart = cart or '1 1/4" x 12"'
     w = e["w"].get(cart)
     if w is None:  # cartucho no tabulado: estimar con la densidad

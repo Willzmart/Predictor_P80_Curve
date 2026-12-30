@@ -414,6 +414,65 @@ Criterios propios, todos editables: 10 mm de deformación extra por cada m/s del
 - Las capacidades de Cai y Kaiser (2018) salen de un borrador de distribución limitada. No subas ese PDF al repositorio.
 - No hay ensayos de impacto de pernos con muesca: los plegables no se ofrecen para carga dinámica.
 
+## Validación de punta a punta (versión 36)
+
+Se manejó la app como un usuario (macizo, malla, P80, vibración, sostenimiento, tajeo, superficie, talud, elementos finitos, guardar y abrir) con minas publicadas, sin ajustar nada para cada caso. Aparecieron fallas que las
+comparaciones por módulo no mostraban.
+
+**Qué se corrigió**
+
+| Falla | Qué pasaba | Ahora |
+|---|---|---|
+| Carga que no cabe en el taladro (cuele de cuatro secciones) | La ecuación de q₀ podía pedir hasta 2.5 veces la carga por metro que entra. Con ANFO, Ø 48 mm y roca de 200 MPa ponía 6.3 kg donde caben 5.5 | El burden del arranque baja hasta el que rompe la carga que cabe, la malla se rehace y se avisa |
+| Lo mismo en cueles en V, abanico y piramidal | Las reglas de López Jimeno suponen el taladro lleno (990·D²); con cartuchos pedían hasta 3.1 veces más | Usan el diámetro equivalente a la carga que cabe |
+| Avance de los cueles en ángulo | Podía contar el 100 % de lo perforado | No pasa de la eficiencia de voladura que se escribe |
+| Uniformidad de Kuz-Ram en abanicos | Trataba la boca sin carga como taco de banco: P80 entre 1.7 y 4 veces el medido | Usa la parte de la sección que cubren las cargas |
+| Factor de roca A en superficie | Usaba la dureza de Mohs y la malla subterránea la de Cunningham: la misma roca daba A distinto | Las dos usan Cunningham (1987). Se puede volver a Mohs en «Análisis» |
+| Módulo E | Tope de 120 GPa; Kevitsa publica 127 | Hasta 200 GPa |
+| Aviso de «el límite es 25 kg» | Salía aunque nadie hubiera calculado un límite | Solo si el límite viene de «Vibraciones» o lo escribes |
+
+De 1 872 diseños de avance comparados con la versión 35, los 1 164 con cuele recto que ya cabían quedaron idénticos.
+
+**Tajeo en abanico** (calculado entre medido, con el burden y el S/B que publica cada mina)
+
+| Caso | P80 v35 | P80 v36 | P50 v36 |
+|---|---|---|---|
+| Nong y otros (2025), Ø 76 mm, tres tamaños de tajeo | 2.3 a 3.1 | 1.3 a 1.6 | 1.8 a 2.0 |
+| Ernest Henry, Ø 102 mm, dos tamaños | 1.7 y 2.4 | 1.2 y 1.4 | 1.3 y 1.4 |
+| MATSA, tres mallas (no se usaron para corregir) | 2.2 a 4.0 | 1.5 a 2.4 | 2.3 a 3.6 |
+
+La mina de Nong no publica el tamaño del tajeo ni MATSA el RQD, E y densidad: se supusieron. El sesgo que queda viene en buena parte de la carga: con esas mallas la app pone de 246 a 312 g/t y las minas informan de 370 a 590.
+«Abanico: la carga empieza donde los taladros se separan» (0.5 por defecto) lo controla. Con 0.25 da 492, 415, 392 y 479 g/t contra 590, 400, 370 y 450, y el P80 queda en 0.99, 0.87, 1.61 y 1.38 veces el medido. No se cambió el valor inicial
+porque más carga también es más dilución. Las filas de Nong y de Khodayari de la versión 25 son del módulo aislado, con la carga de la mina.
+
+**Banco.** 74 voladuras; P50 calculado entre medido, mediana (error típico):
+
+| Sitio | Mohs 5 (v35) | Cunningham (v36) |
+|---|---|---|
+| Kevitsa, 5 áreas de referencia (UCS 212 MPa) | 0.62 (× 1.61) | 0.87 (× 1.18) |
+| Bårarp, 7 tamizadas (UCS 237 MPa) | 0.53 (× 1.95) | 0.69 (× 1.52) |
+| Seis minas de Hudaverdi y otros (2012), 62 (E de 10 a 32 GPa) | 0.42 a 3.74 | 0.41 a 3.66 |
+| Error típico, cada sitio pesa igual | × 2.08 | × 2.00 |
+
+En Kevitsa el P80 pasa de 0.56 a 0.78 veces el medido. En roca blanda no cambia casi nada y el error sigue siendo grande, sobre todo en Miami (3.7) y Dongri-Buzurg (0.4): calibra con «Corrección del factor de roca».
+
+**Frentes**
+
+| Caso | Medido | App |
+|---|---|---|
+| Atacama Kozan, 5 × 4 m, 3.8 m, ANFO Ø 48 mm (Segura y otros, 2026) | 48 cargados + 3 vacíos; P80 58 cm; sobrerotura 34 % | 39 a 44 + 3; 20 a 25 cm; 8 a 13 % |
+| La misma, emulsión Ø 51 mm | 46 y 44 + 3; P80 29 cm; sobrerotura 27 y 7 % | 37 a 39 + 3; 22 a 25 cm; 11 a 20 % |
+| Inclinados de Chakraborty y otros (1994), 5.4 × 3.9 m, factor de carga con Q de 24, 9, 4 y 0.8 | 2.4, 1.3, 1.1 y 1.0 kg/m³ (su ajuste) | 1.5, 1.3, 1.1 y 0.9 |
+| Los mismos, avance con taladros de 2.3 m | 1.0 a 2.1 m, 1.45 en promedio | 2.19 m |
+| Wolverine, 4.5 × 4.6 m (Yugo y Shin, 2015), factor de carga | 0.4 a 0.5 kg/t | 0.34 a 0.36 kg/t |
+
+Kozan no publica su roca: el rango es con tres rocas supuestas, de 80 a 200 MPa. Con ANFO tenían agua en los taladros y la app no representa ese caso. La app no predice el avance: usa la eficiencia que escribes. Tampoco la sobrerotura
+por geología, que en Chakraborty llegó a 2 m en el techo de las zonas malas.
+
+**Sin comprobar.** Sostenimiento (ningún paper da a la vez la malla y el sostenimiento medido), dilución de un tajeo completo y taludes. En Superficie la densidad y la VOD del explosivo son fijas.
+
+Pruebas: `pytest -q tests/test_cadena.py`, en el zip de pruebas.
+
 ## Límites
 
 - El vuelco no tiene FS ni fuerza de anclaje. El agua se simplifica como un porcentaje; no hay flujo ni superficie freática.
@@ -423,7 +482,7 @@ Criterios propios, todos editables: 10 mm de deformación extra por cada m/s del
 - El ajuste por fallas vale para la pega dibujada: en chimeneas y piques hay que repetirlo en cada pega.
 - Las fallas no modifican solas el RMR ni la carga de diseño del sostenimiento.
 - Elementos finitos: el daño se ajustó con concreto, no con tu roca. Las grietas y juntas tienen el ancho de un elemento. En roca
-  fracturada el P50 medido fue de 0.45 a 1.2 veces el calculado en 83 % de las voladuras de banco y de 0.6 a 2 veces en cinco casos de tajeo; no hay fragmentos medidos en frentes; faltan finos cuando la roca es friable. La simulación no recoge el
+  fracturada el P50 medido fue de 0.45 a 1.2 veces el calculado en 83 % de las voladuras de banco y de 0.6 a 2 veces en cinco casos de tajeo; en frentes solo hay un P80 medido, el de Atacama Kozan (versión 36); faltan finos cuando la roca es friable. La simulación no recoge el
   efecto de iniciar a media columna, ni con elementos de 16 cm. Bajo el piso del banco excava de 1 a 2 m más que el fondo de los taladros en las filas de atrás. El agua es una presión fija: no fluye ni se drena con el disparo.
 - Las simulaciones no se guardan en el JSON del proyecto: hay que repetirlas.
 - Prototipo académico: todo diseño debe revisarlo un ingeniero responsable.
@@ -551,3 +610,19 @@ Con las dos galerías o la galería piloto de todo el ancho, las mallas son igua
 Comprobado con lo publicado: los 15 tiempos del disparo de 25 m de Ernest Henry salen iguales, y la relación de vacío reproduce los extremos de los cueles de Chandrakar (7 % con vacíos de 115 mm a 4.8 diámetros; 34 % con los de 165 mm a 2.2).
 Criterios propios: la malla se escala con el diámetro, la sobreperforación con la altura, y el aviso de pocos vacíos salta bajo 70 % de la referencia. Después de los cuatro primeros taladros, un cuele sin blindar usa 20 ms/m.
 Límites: Chandrakar midió chimeneas pasantes; Liu rompió 32 m con salida por los dos extremos y su prueba con una sola cara libre se cerró a los 12 m. No se incluye el factor de éxito de Lovitt porque pide un factor de roca calibrado en cada mina.
+
+## Agua, slot ancho y Producción unificada (versión 35)
+
+| Cambio | De dónde sale |
+|---|---|
+| «Agua en los taladros» en todas las labores: cambia ANFO por un explosivo que resiste, recalcula la malla y la compara con la seca | Schettler y Brashear (1996); Thorpe (1994); Segura y otros (2026) |
+| Carga combinada: emulsión en el tramo con agua y ANFO arriba, en taladros hacia abajo | Schettler y Brashear (1996). El margen de 0.5 m sobre el agua es criterio propio |
+| Lo mismo en Superficie, dentro de «Taladro y explosivo», con energía, perforación y costo por m³ | Los mismos |
+| Slot llevado hasta las cajas con abanicos cuando la veta es más ancha que la galería | Henning y otros (2001), Bousquet 2 |
+| Cada anillo sale del centro hacia las cajas y el siguiente espera a que termine | Criterio propio, comprobado en elementos finitos |
+| «Taladros largos (libro)» pasó a Producción: cuele Holmberg de cuatro secciones, retardos Exanel, LCOU y «Comprobar con el libro» | Libro de taladros largos |
+| «Tajeo y labores» parte del tajeo diseñado en Producción | — |
+
+Criterios propios: burden lateral del ensanche 0.8·B, 100 ms entre taladros y 25 ms entre abanicos, 0.5 m de emulsión sobre el agua.
+La regla de Producción cambia los taladros y el factor de carga con el explosivo; no asegura la misma fragmentación. En Superficie la app avisa si la energía por m³ baja más de 15 %.
+Límites: las pruebas con agua son en tubos de 150 mm y duraron una hora. No hay caso medido para calibrar el slot en abanico. Las horas de resistencia al agua y el diámetro crítico salen de la ficha técnica de cada producto.

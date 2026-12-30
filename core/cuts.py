@@ -158,6 +158,20 @@ def cylindrical(ctx: CutCtx, variant="Carpio", deq_override=None, max_auto=4):
     if Bp0 <= deq / 2 + ctx.d1 / 2:
         r.warnings.append("El burden práctico del arranque casi toca el alivio: aumente Ø2/NB o mejore la precisión (F).")
     q0 = q0_holmberg(ctx.d1, Bmax0, deq, ctx.c, ctx.rws)
+    if q0 > 1.01 * ctx.q_avail:      # la fórmula pide más carga de la que cabe en el taladro: manda la que cabe y se cierra el burden
+        lg.append(("Carga que pide ese burden", "q₀", q0, "kg/m", f"(26) no cabe: el taladro admite {ctx.q_avail:.2f} kg/m"))
+        lo, hi = deq / 2, Bmax0
+        for _ in range(50):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if q0_holmberg(ctx.d1, mid, deq, ctx.c, ctx.rws) < ctx.q_avail else (lo, mid)
+        B_, q_, Bmax0, q0 = Bmax0, q0, max(lo, deq / 2 + ctx.d1 / 2 + ctx.F + 0.02), ctx.q_avail
+        Bp0 = Bmax0 - ctx.F
+        lg.append(("Burden máximo del arranque, corregido", "B_max", Bmax0, "m", "el que se rompe con la carga que cabe"))
+        lg.append(("Burden práctico del arranque, corregido", "B_p", Bp0, "m", "(30) B_max − F"))
+        r.warnings.append(f"El arranque pedía {q_:.2f} kg/m y en el taladro solo caben {q0:.2f}: la app bajó el burden máximo del arranque de {B_:.2f} a {Bmax0:.2f} m y rehízo la malla. "
+                          "Para abrirla usa un explosivo a granel o más potente, cartuchos más gruesos o taladros más grandes.")
+        if lo < Bmax0 - 1e-6:
+            r.warnings.append("Ni con el taladro lleno se asegura el arranque en esta roca: con el burden mínimo que permite el alivio la carga sigue corta. Cambia el explosivo, el diámetro o los vacíos.")
     lg.append(("Densidad de carga lineal del arranque", "q₀", q0, "kg/m", "(26)"))
     r.q0 = q0
     secs = []
@@ -353,11 +367,13 @@ def crater(ctx: CutCtx):
 
 def angled(ctx: CutCtx, kind):
     r = CutResult()
-    D = ctx.d1
+    D = min(ctx.d1, math.sqrt(ctx.q_avail / 990))      # diámetro del taladro lleno que lleva la carga que de verdad cabe
     alpha = math.radians(ctx.vertex_deg / 2)  # ángulo de cada taladro con el eje
     W = ctx.width
     qf = 990 * D ** 2
-    T = 12 * D
+    T = 12 * ctx.d1
+    if D < 0.98 * ctx.d1:
+        r.log.append(("Diámetro equivalente a la carga que cabe", "D", D, "m", f"√(q/990), con q = {ctx.q_avail:.2f} kg/m; las reglas de LJ suponen el taladro lleno"))
     if kind == "piramidal":
         X = min(0.8 * W, ctx.H)  # avance ≈ 80 % del ancho
         L = X / math.cos(alpha)

@@ -141,6 +141,11 @@ def lilly(p):
     return .5 * (p.rmd + p.jps + p.jpo + max(0, 25 * p.sg - 50) + p.hd)
 
 
+def dureza(p):
+    """Factor de dureza de Cunningham (1987) para el factor de roca A: E/3 con E menor de 50 GPa y UCS/5 desde ahí. Es el mismo de la malla subterránea."""
+    return p.E / 3 if p.E < 50 else p.ucs / 5
+
+
 COLA = 2 / 3                                                     # finos: bajo el P40, P = 0.4·(x/x40)^(2/3) (Lownds, 1996)
 
 
@@ -184,7 +189,7 @@ def curva_escollera(ucs, sg):
 
 def kuzram(p, t):
     """MPV 32-4.3. Se usa 14·B/D: el libro imprime 14·D/B."""
-    A = .12 * lilly(p) * (p.fA or 1)
+    A = .12 * lilly(p if p.hf is False else p.con(hd=dureza(p))) * (p.fA or 1)
     x50 = A * t.CE ** -.8 * t.Q ** (1 / 6) * (115 / t.rws) ** (19 / 30)
     n = ((2.2 - 14 * p.B / p.D) * math.sqrt((1 + p.S / p.B) / 2) * (1 - p.W / p.B)
          * (abs(t.lf - t.lc) / t.l + .1) ** .1 * t.l / p.H)
@@ -272,6 +277,8 @@ def burden_fila1(p):
 def amortiguada(p, t):
     """Fila buffer, MPV 25-5.6: malla 0,5-0,8, mitad de consumo específico y sin pasadura."""
     L = p.H / cosd(p.inc)
+    if p.agua in ("est", "flu") and p.col.agua < 1 and p.fon and p.fon.agua:      # carga corta al fondo: toda queda en el agua
+        p = p.con(col=p.fon)
     V = p.Vb or (p.bfB or .65) * p.B * (p.bfS or .65) * p.S * L
     qc = ql(p.col.rho, p.D)
     ce = (t.Q + t.ad * t.qc) / t.V if p.adp and t.ad else t.CE
@@ -1008,7 +1015,7 @@ def control(h, p, m):
     if d > p.tol:
         av.append(f"Largo: rellenar {c1(d)} m antes de cargar")
     if (m.w or 0) > 0:
-        malos = [s.e.n for s in h.t.segs if s.b + d > Lr - m.w and s.e.agua < 2]
+        malos = [s.e.n for s in h.t.segs if s.b + d > Lr - m.w and s.e.agua < 1]
         if malos:
             av.append(f"Agua {c1(m.w)} m: {' y '.join(dict.fromkeys(malos))} no es apto; desaguar o cambiar de explosivo")
     return N(L=L, Lr=Lr, d=d, kg=qk, av=av)
