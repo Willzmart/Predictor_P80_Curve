@@ -3,7 +3,7 @@ from pathlib import Path
 import streamlit as st
 
 from calculos import NOMBRE
-from comun import estructuras, macizo, proyecto
+from comun import estructuras, local, macizo, proyecto
 
 ss = st.session_state
 P = ss._pags
@@ -11,15 +11,24 @@ P = ss._pags
 
 def _abrir():
     f = ss.get(f"pr_{ss.get('abrir_v', 0)}")
-    if f is None:
-        return
+    if f is not None:
+        _reponer(f.getvalue)
+
+
+def _recuperar():
+    f = ss.get("auto_sel")
+    if f is not None:
+        _reponer(f[0].read_bytes)
+
+
+def _reponer(leer):
     try:
-        proyecto.abrir(f.getvalue().decode("utf-8-sig"))
+        proyecto.abrir(leer().decode("utf-8-sig"))
         ss.aviso = (True, "Proyecto abierto." + (" Es de una versión anterior y su diseño de superficie usaba otra roca: la guardé en «Macizo rocoso» como roca propia de superficie. "
                                                   "Si es la misma de la labor, apágala ahí." if ss.pop("_roca_aparte", None) else "") + (
             " Tu malla de taladros largos usa ahora el método que reúne paralelos y abanico: revisa la veta y las galerías." if ss.pop("_largos_unidos", None) else "") + (
             " Desde la versión 26 el RMR se guarda como RMR89 básico: si el tuyo ya tenía el ajuste por orientación, corrígelo en Macizo rocoso." + (" El Q estimado con el RMR se recalculó con el RMR76." if _r26 else "") if (_r26 := ss.pop("_rmr_v26", None)) is not None else ""))
-    except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError) as e:
+    except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError, OSError) as e:
         ss.aviso = (False, str(e) if "proyecto" in str(e) else "No se pudo abrir: el archivo está incompleto o no es un proyecto.")
     ss.abrir_v = ss.get("abrir_v", 0) + 1
 
@@ -61,7 +70,16 @@ for k, t, d in (("vibsup", "Vibraciones de superficie", "Puntos a proteger, ley 
         st.caption(d)
 
 st.subheader("Proyecto", anchor=False)
-st.caption("La app no guarda nada en el servidor: descarga el proyecto antes de cerrar.")
+if local.activo():
+    st.caption("En esta PC tu trabajo se guarda solo mientras avanzas. Descarga el proyecto para archivarlo o llevarlo a otra PC.")
+    if ss.get("_auto_error"):
+        st.warning(f"No se pudo autoguardar: {ss['_auto_error']}. Descarga el proyecto antes de cerrar.")
+    if rec := local.lista():
+        with st.container(horizontal=True, vertical_alignment="bottom"):
+            st.selectbox("Trabajos recientes en esta PC", rec, format_func=lambda x: x[1], key="auto_sel", width=360)
+            st.button("Recuperar", on_click=_recuperar, icon=":material/history:", help="Reemplaza lo que tienes abierto en esta ventana.")
+else:
+    st.caption("La app no guarda nada en el servidor: descarga el proyecto antes de cerrar.")
 c1, c2 = st.columns(2)
 nombre = c1.text_input("Nombre del proyecto", "Proyecto", key="nombre", max_chars=60)
 limpio = "".join(x if x.isalnum() or x in "-_ " else "_" for x in nombre).strip() or "Proyecto"

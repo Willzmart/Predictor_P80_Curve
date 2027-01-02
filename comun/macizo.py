@@ -32,7 +32,9 @@ CAMPOS = dict(
     rumbo_pr=(None, 0.0, 359.9, 5.0, "Azimut del eje x del tajeo (°)", "Azimut hacia donde progresa la explotación desde la cara libre (el slot, el frente o el corte inicial)."),
     f_dano=(1.0, 0.05, 2.0, 0.05, "Factor del umbral de daño",
             "Multiplica la VPP crítica. Úsalo si tu monitoreo muestra daño antes o después de lo teórico."),
-    f_rot=(4.0, 1.0, 10.0, 0.5, "Factor del umbral de rotura", "4 veces la VPP crítica: fracturamiento intenso."),
+    f_rot=(4.0, 1.0, 10.0, 0.5, "Factor del umbral de rotura", "4 veces la VPP crítica (McKenzie): fracturamiento intenso. En Val-d'Or la sobrerotura empezó antes, entre 2.5 y 3.2 veces."),
+    f_ext=(0.25, 0.05, 1.0, 0.05, "Factor de extensión de grietas",
+           "Desde esta fracción de la VPP crítica se abren y alargan las grietas que ya existen. Medido: 0.21 a 0.29 en Val-d'Or (Andrieux, McKenzie y otros, 1994) y 0.31 en Kidd Creek."),
     hp_k=(700.0, 50.0, 2000.0, 10.0, "K (Holmberg–Persson)",
           "K = 700 y α = 0.7 son de roca dura sueca. La plantilla del curso usa K = 470 y α = 0.94. Calíbralos."),
     hp_a=(0.7, 0.3, 1.5, 0.01, "α (Holmberg–Persson)", None),
@@ -76,7 +78,7 @@ JR = [0.5, 1, 1.5, 2, 3, 4]
 
 def datos():
     ss = st.session_state
-    if "fs_din" not in ss.get("macizo", ()):
+    if "f_ext" not in ss.get("macizo", ()):
         ss.macizo = {k: c[0] for k, c in CAMPOS.items() if c[0] is not None} | dict(jn=9, jr=3) | ss.get("macizo", {})
     return ss.macizo
 

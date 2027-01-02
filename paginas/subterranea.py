@@ -39,7 +39,7 @@ from core.vein import HW_SIDES, SEL_ORDERS, VeinOptions, apply_selective, apply_
 from core.produccion import CE0_TABLE, CRITERIA, DEFAULTS, DESDE, FAN_STEMMING, LARGOS, METODOS_UI, PROD_METHODS, TRAZADOS, ProdOptions, ancho_paralelo, burden_por_confinamiento, confinamiento, ensayo_crater, run_produccion
 from core.sections import GALLERY_TYPES, PRESETS, VERTICAL_TYPES, build_section, build_vertical_section
 from comun import ml_ui, dilucion_ui, macizo as mz
-from comun import evidencia_ui, frente_ui, juntas_ui, labor_ui
+from comun import contingencias_ui, evidencia_ui, frente_ui, juntas_ui, labor_ui
 from comun import produccion_ui as pui
 from core.vertical import CHIMENEA_METHODS, PIQUE_METHODS, VerticalOptions, run_vertical
 
@@ -364,13 +364,20 @@ def avance_sidebar(vein=False, cut_x_fn=None, prefer_burn=False):
             opts0.cut_x = cx
             res = run_avance(section, rock, drill, exm, exc, opts0, cost)
     # las familias de juntas del mapeo ajustan el contorno y las ayudas
-    res = juntas_ui.disenar(res, lambda **k: run_avance(section, rock, drill, exm, exc, dataclasses.replace(opts0, **k), cost))
+    _correr = lambda **k: run_avance(section, rock, drill, exm, exc, dataclasses.replace(opts0, **k), cost)
+    res = juntas_ui.disenar(res, _correr)
+    _jt = ss.get("_jt") or {}
+    res = frente_ui.contorno_dano(res, rock, {e.label(): e.energy for e in (exm, exc)}, exm.energy, _correr, _jt.get("k") if _jt.get("on") else None)
+    if ss.get("_cd"):
+        pdf_dano = [("Daño admisible del contorno", f"{ss['_cd']['adm']:.2f} m (McKenzie)")]
+    else:
+        pdf_dano = []
     main_exp = exm
     used_exps = [exm, exc]
     pdf_params = [("Sección", f"{kind} {A:.2f} × {Hs:.2f} m"), ("Criterio de diseño", design),
                   ("Cuele", cut_type), ("Ø producción / vacío", f"{d1:.0f} / {d2:.0f} mm × {int(NB)}"),
                   ("Barra · eficiencia", f"{bar_ft:.1f} pies · {eff} %"), ("Explosivo", exm.label()),
-                  ("Explosivo de corona", exc.label()), ("Método de carga", charge_method), ("Contorno", contour_mode)]
+                  ("Explosivo de corona", exc.label()), ("Método de carga", charge_method), ("Contorno", contour_mode)] + pdf_dano
     if cc_kw.get("cuneta"):
         pdf_params.append(("Cuneta", f"{cc_kw['cuneta_w']:.2f} × {cc_kw['cuneta_d']:.2f} m, hastial "
                                      f"{cc_kw['cuneta_side'].lower()}"))
@@ -1014,6 +1021,7 @@ if labor == "Avance":
 elif not frontal:
     _k = labor_ui.clave(labor, res)
     ajuste = frente_ui.aplicar(res, cost, labor_ui.fallas(_k), labor_ui.marco(res, _k))
+contingencias_ui.aplicar(labor, res, cost)
 H = res.holes
 sig = (labor, res.metodo, len(H), round(float(H.x.sum()), 3), round(float(H.kg.sum()), 3), system)
 if ss.seq_sig != sig:
@@ -1095,8 +1103,8 @@ else:
     labor_ui.anuncio(labor, res)
 _nom = ["Memoria de cálculo", "Fragmentación (P80)", "Vista 2D", "Vista 3D y carguío", "Energía", "Secuenciamiento",
         "Resumen y exportación", "Fallas en el frente" if frontal else "Fallas", "Juntas en la malla"] + \
-    (["Daño y sostenimiento"] if labor == "Avance" else []) + ["Contraste con publicaciones"] + (["Dilución por voladura"] if labor == "Producción" else [])
-_ord = [0, 2, 8, 7, 9, 1, 3, 4, 5, 10, 6] if labor == "Avance" else [0, 2, 8, 7, 1, *([10] if labor == "Producción" else []), 3, 4, 5, 9, 6]      # orden en pantalla
+    (["Daño y sostenimiento"] if labor == "Avance" else []) + ["Contraste con publicaciones"] + (["Dilución por voladura"] if labor == "Producción" else []) + ["Contingencias"]
+_ord = [0, 2, 8, 7, 9, 1, 3, 4, 5, 11, 10, 6] if labor == "Avance" else [0, 2, 8, 7, 1, *([10] if labor == "Producción" else []), 3, 4, 5, len(_nom) - 1, 9, 6]      # orden en pantalla
 _t = dict(zip(_ord, st.tabs([_nom[i] for i in _ord])))
 tabs = [_t[i] for i in range(len(_nom))]
 emap = {e.label(): e.energy for e in used_exps}
@@ -1432,7 +1440,7 @@ with tabs[4]:
         cc[2].metric("Umbral de daño = factor · σt·Vp/E", f"{ppvc:,.0f} mm/s")
         brk = cc[3].number_input("Umbral de rotura (mm/s)", 100.0, 20000.0, float(round(mz.datos()["f_rot"] * rock.ppv_crit, -1)), 50.0,
                                  help="Plantilla del curso: ≈ 4 × VPP crítica. El factor se cambia en Macizo rocoso.")
-        thr = [(ppvc, "Inicio de daño", "#1f3b73"), (brk, "Rotura", "#2ca02c")]
+        thr = [(ppvc, "Inicio de daño", "#1f3b73"), (brk, "Rotura", "#2ca02c"), (mz.datos()["f_ext"] * rock.ppv_crit, "Se alargan grietas", "#7aa6c2")]
         for c in (res.p.get("domains") or {}).get("contacts", []):
             thr.append((c["thr"], f"Sobrerotura en {c['name'].lower()}", c["color"]))
         unit, title = "mm/s", "PPV de Holmberg–Persson (envolvente)"
@@ -1719,5 +1727,8 @@ if labor == "Avance":
 if labor == "Producción":
     with tabs[_nom.index("Dilución por voladura")]:
         dilucion_ui.pestana(res)
+with tabs[_nom.index("Contingencias")]:
+    contingencias_ui.pestana(labor, res, rock, {e.label(): (e.rho * 1000, e.vod) for e in [main_exp, *used_exps]}, emap, main_exp.energy, cost,
+                             ss.seq[0] if isinstance(ss.seq, tuple) else ss.seq if isinstance(ss.seq, pd.DataFrame) else None)
 with tabs[_nom.index("Contraste con publicaciones")]:
     evidencia_ui.pestana(res, labor, frontal, None if frontal else labor_ui.marco(res, labor_ui.clave(labor, res)), slot_op)

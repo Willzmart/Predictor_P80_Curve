@@ -10,7 +10,7 @@ from pathlib import Path
 
 import streamlit as st
 
-VERSION = "36.0"
+VERSION = "38.0"
 RAIZ = Path(__file__).resolve().parent
 PAQUETES = ("calculos", "comun", "core", "nucleo", "superficie", "vistas")
 
@@ -46,7 +46,7 @@ if DISTINTOS:
                ". Si quedaron de una versión anterior, vuelve a subirlos. Si los editaste tú, borra MANIFIESTO.txt.")
 
 from calculos import MARCA  # noqa: E402
-from comun import memoria  # noqa: E402
+from comun import local, memoria  # noqa: E402
 
 memoria.instalar()
 from vistas import (altos_esfuerzos, arcos_noruegos, cable_bolting, cargas, cimbras, clasificacion, discontinuidades, labor, luz,  # noqa: E402
@@ -121,6 +121,9 @@ st.logo(str(RAIZ / "assets" / "barra.png"), size="large")
 ss["_pags"] = P
 if memoria.entrar(pg.url_path or "inicio") and pg.url_path == "superficie" and "v" in ss:
     ss.v += 1                                                  # rehace las tablas de superficie con sus datos actuales
-pg.run()
+try:
+    pg.run()
+finally:
+    local.guardar()                                            # solo en la versión para PC
 if pg.url_path in ("", "inicio"):
     st.caption(f"Versión {VERSION}")

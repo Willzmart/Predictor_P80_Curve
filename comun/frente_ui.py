@@ -82,10 +82,71 @@ def calcular_dano(res, rock, emap, e0):
     m, H = mz.datos(), res.holes
     q = H[H.kg > 0]
     y = float((q.Lt.median() + q.L.median()) / 2) if len(q) else 1.0
-    u = [m["f_dano"] * rock.ppv_crit, m["f_rot"] * rock.ppv_crit]
+    u = [m[k] * rock.ppv_crit for k in ("f_dano", "f_rot", "f_ext")]
     pf = dano.perfil(res.view2d["outline"], _segmentos(H, emap, e0), y, u, m["hp_k"], m["hp_a"])
     ss["_perfil"] = dict(pf, umbrales=u, y=y)
-    return dict(dano=dano.resumen(pf, 0), rotura=dano.resumen(pf, 1), umbrales=u)
+    return dict(dano=dano.resumen(pf, 0), rotura=dano.resumen(pf, 1), extension=dano.resumen(pf, 2), umbrales=u)
+
+
+LADOS = {"corona": ("Corona", "Techo"), "der": ("Hastiales", "Hastial derecho"), "izq": ("Hastiales", "Hastial izquierdo")}
+
+
+def _taladros_lado(H, k):
+    z = H.zona == LADOS[k][0]
+    return z if k == "corona" else z & ((H.X0 > 0) if k == "der" else (H.X0 < 0))
+
+
+def factores_contorno(res, rock, emap, e0, adm, fmin, K, alpha, f_dano):
+    """Factor de carga y espaciamiento por lado para que el contorno no dañe más allá de adm (m).
+
+    La PPV de Holmberg–Persson crece con la carga elevada a α, así que el factor sale directo. Con S y q multiplicados por lo mismo el burden que rompe
+    cada taladro no cambia. No se baja más de lo que sirve: si las ayudas ya dañan más, rebajar el contorno no gana nada."""
+    H, thr = res.holes, f_dano * rock.ppv_crit
+    q = H[H.kg > 0]
+    y = float((q.Lt.median() + q.L.median()) / 2)
+    pf = dano.perfil(res.view2d["outline"], _segmentos(H, emap, e0), y, [thr], K, alpha)
+    X = pf["P"] + pf["N"] * adm
+    Q = np.c_[X[:, 0], np.full(len(X), y), X[:, 1]]
+    ppv = lambda D: en.hp_ppv(Q, _segmentos(D, emap, e0), K, alpha) if len(D) else np.zeros(len(Q))
+    vo, arriba = ppv(H[~H.zona.isin(("Corona", "Hastiales")) & (H.kg > 0)]), pf["zona"] != "Piso"
+    out = {}
+    for k, (_, zona) in LADOS.items():
+        z, c = pf["zona"] == zona, _taladros_lado(H, k) & (H.kg > 0)
+        if not z.any() or not c.any():
+            continue
+        # en cada punto, no solo en los de su lado: un taladro de esquina daña también el techo o el hastial vecino
+        f = float(((np.maximum(thr, vo) / np.maximum(ppv(H[c]), 1e-9))[arriba] ** (1 / alpha)).min())
+        out[k] = dict(f=float(np.clip(f, fmin, 1.0)), antes=float(pf["pen"][0][z].max()), medio=float(pf["pen"][0][z].mean()), ayudas=bool((vo[z] > thr).any()), tope=f < fmin)
+    return out
+
+
+def contorno_dano(res0, rock, emap, e0, correr, previo=None):
+    """Ajuste automático del contorno al daño admisible. previo: lo que ya pidieron las juntas."""
+    ss["_cd"] = None
+    with st.sidebar.expander("Control de daño (McKenzie)", expanded=bool(ss.get("cd_on"))):
+        on = st.toggle("Ajustar el contorno al daño admisible", value=False, key="cd_on",
+                       help="Baja juntos la carga y el espaciamiento de la corona y los hastiales hasta que la zona con grietas nuevas no pase del valor admisible.")
+        adm = st.number_input("Daño admisible fuera del contorno (m)", 0.10, 3.0, 0.50, 0.05, key="cd_adm")
+        fmin = st.number_input("Factor mínimo de carga", 0.20, 1.0, 0.40, 0.05, key="cd_fmin", help="Por debajo, los taladros quedan demasiado juntos o la carga no se puede armar.")
+    if not on:
+        return res0
+    m = mz.datos()
+    F = factores_contorno(res0, rock, emap, e0, adm, fmin, m["hp_k"], m["hp_a"], m["f_dano"])
+    f = {k: round(v["f"], 3) for k, v in F.items()}
+    d = ss["_cd"] = dict(F=F, adm=adm, n0=len(res0.holes), kg0=float(res0.holes.kg.sum()), n1=len(res0.holes), kg1=float(res0.holes.kg.sum()))
+    if not f or min(f.values()) >= 0.995:
+        return res0
+    previo = dict(previo or {})
+    fl = previo.pop("f_lado", None) or {}
+    fl = fl | {k: fl.get(k, 1.0) * v for k, v in f.items()}
+    con = correr(**previo, f_lado=fl)
+    con.p["f_lado"] = {k: fl.get(k, 1.0) for k in LADOS}
+    con.warnings += [w for w in res0.warnings if w not in con.warnings and "junta" in w.lower()]
+    con.log.add("5. Contorno — daño admisible", "Daño admisible fuera del contorno", "d_adm", adm, "m", "criterio de McKenzie con la PPV de Holmberg–Persson")
+    for k, v in f.items():
+        con.log.add("5. Contorno — daño admisible", f"Factor de carga y espaciamiento, {LADOS[k][1].lower()}", "f", v, "", "(umbral / PPV)^(1/α)")
+    d.update(n1=len(con.holes), kg1=float(con.holes.kg.sum()))
+    return con
 
 
 def _mover(x):
@@ -234,18 +295,28 @@ def pestana_dano(res, rock, emap, e0):
     pf, M = ss["_perfil"], ss.malla
     st.caption("PPV de Holmberg–Persson medida hacia afuera del contorno. La zona que supera el umbral de rotura se toma como "
                "sobrerotura y agranda la sección que hay que sostener; la zona dañada define hasta dónde deben pasar los pernos.")
-    c = st.columns(4)
-    mz.campo(c[0], "f_dano", suf="_t")
-    mz.campo(c[1], "f_rot", suf="_t")
-    mz.campo(c[2], "hp_k", suf="_t")
-    mz.campo(c[3], "hp_a", suf="_t")
+    c = st.columns(5)
+    for i, k in enumerate(("f_ext", "f_dano", "f_rot", "hp_k", "hp_a")):
+        mz.campo(c[i], k, suf="_t")
     z = ("Techo", "Hastial izquierdo", "Hastial derecho", "Piso")
-    st.dataframe(pd.DataFrame([{"Zona": f"{n} ({u:,.0f} mm/s)"} | {k: f"{M[d][k]:.2f} m" for k in z}
-                               for n, d, u in (("Daño", "dano", M["umbrales"][0]), ("Rotura", "rotura", M["umbrales"][1]))]),
+    U = M["umbrales"]
+    st.dataframe(pd.DataFrame([{"Nivel de McKenzie": f"{n} ({u:,.0f} mm/s)"} | {k: ("≥ " if M[d][k] >= pf["tope"] - .06 else "") + f"{M[d][k]:.2f} m" for k in z}
+                               for n, d, u in (("Se alargan grietas que ya existen", "extension", U[2]), ("Daño: grietas nuevas", "dano", U[0]), ("Rotura: sobrerotura inmediata", "rotura", U[1]))]),
                  hide_index=True, width="stretch")
+    d = ss.get("_cd")
+    if d:
+        fila = [{"Lado": LADOS[k][1], "Máximo antes (m)": round(v["antes"], 2), "Máximo ahora (m)": round(M["dano"][LADOS[k][1]], 2),
+                 "Medio antes (m)": round(v["medio"], 2), "Medio ahora (m)": round(float(pf["pen"][0][pf["zona"] == LADOS[k][1]].mean()), 2), "Factor de carga y espaciamiento": round(v["f"], 2),
+                 "Qué lo limita": " y ".join([n for n, b in (("el factor mínimo", v["tope"]), ("las ayudas o el arrastre", v["ayudas"])) if b]) or "—"} for k, v in d["F"].items()]
+        st.markdown(f"**Contorno ajustado a {d['adm']:.2f} m de daño:** de {d['n0']} a {d['n1']} taladros y de {d['kg0']:.1f} a {d['kg1']:.1f} kg.")
+        st.dataframe(pd.DataFrame(fila), hide_index=True, width="stretch")
+        if any(v["ayudas"] for v in d["F"].values()):
+            st.warning("En algún lado las ayudas o el arrastre ya pasan el daño admisible: bajar más el contorno no ayudaría. Ahí toca usar menos burden, un explosivo más suave o menor diámetro en las ayudas.")
+    elif M["dano"]["Techo"] > .5 or max(M["dano"]["Hastial derecho"], M["dano"]["Hastial izquierdo"]) > .5:
+        st.info("El daño pasa de 0.50 m. Con «Control de daño (McKenzie)», en la barra lateral, la app ajusta sola la corona y los hastiales.")
     ol = np.array(res.view2d["outline"])
     f = go.Figure()
-    for i, (n, col) in enumerate((("Zona dañada", "rgba(255,170,0,.35)"), ("Rotura", "rgba(208,38,24,.55)"))):
+    for i, n, col in ((2, "Grietas que se alargan", "rgba(90,140,200,.18)"), (0, "Zona dañada", "rgba(255,170,0,.35)"), (1, "Rotura", "rgba(208,38,24,.55)")):
         P = pf["P"] + pf["N"] * pf["pen"][i][:, None]
         f.add_trace(go.Scatter(x=np.r_[P[:, 0], P[0, 0]], y=np.r_[P[:, 1], P[0, 1]], fill="toself", fillcolor=col, line=dict(width=0), name=n,
                                hoverinfo="skip"))
@@ -261,7 +332,7 @@ def pestana_dano(res, rock, emap, e0):
         firma = (tuple(M["umbrales"]), mz.datos()["hp_k"], mz.datos()["hp_a"], repr(ol.tolist()),
                  hash(tuple((r.X0, r.Z0, r.ux, r.uz, tuple(r.cargas)) for r in res.holes.itertuples())))
         if ss.get("_dano3", (None,))[0] != firma:
-            ss["_dano3"] = (firma, vistas3d.dano3d(res, _segmentos(res.holes, emap, e0), M["umbrales"], mz.datos()["hp_k"], mz.datos()["hp_a"]))
+            ss["_dano3"] = (firma, vistas3d.dano3d(res, _segmentos(res.holes, emap, e0), M["umbrales"][:2], mz.datos()["hp_k"], mz.datos()["hp_a"]))
         ver3d(ss["_dano3"][1], "dn_3d")
     else:
         st.plotly_chart(f, width="stretch", key="dn_fig")
@@ -271,7 +342,8 @@ def pestana_dano(res, rock, emap, e0):
     st.info(f"Sección de proyecto {M['ancho']:.2f} × {M['alto']:.2f} m; excavada estimada **{b:.2f} × {h:.2f} m**.")
     st.page_link(ss._pags["labor"], label="Diseñar el sostenimiento con esta sección", icon=":material/arrow_forward:")
     st.caption("El umbral teórico es σt·Vp/E. En un caso publicado (mina Tala, roca foliada y ya deteriorada) hubo desprendimiento desde "
-               "212 mm/s, el 14 % del teórico: con monitoreo propio, ajusta el factor. El efecto de las fallas no se descuenta aquí.")
+               "212 mm/s, el 14 % del teórico: con monitoreo propio, ajusta el factor. El efecto de las fallas no se descuenta aquí. En Val-d'Or (Andrieux, McKenzie y otros, 1994) las grietas nuevas aparecieron "
+               "desde 0.6 a 0.7 veces el teórico y la sobrerotura desde 2.5 a 3.2 veces.")
 
 
 def fallas_en_3d(f, res):

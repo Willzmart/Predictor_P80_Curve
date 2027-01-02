@@ -40,7 +40,7 @@ def disenar(res0, correr):
         k["SB_prod"] = _sb(res0)
     con = correr(**k)
     con.p["f_lado"] = f
-    d["con"] = con
+    d["con"], d["k"] = con, k
     if on:
         con.warnings += [a for a in p.avisos if a not in con.warnings]
         return con

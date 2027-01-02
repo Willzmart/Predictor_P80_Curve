@@ -126,15 +126,18 @@ with st.container(border=True):
     st.caption("Cambian de una labor a otra, así que también se pueden editar en sus módulos. Es el mismo dato en todos.")
 with st.container(border=True):
     st.subheader("Daño por voladura", anchor=False)
-    cc = st.columns(4)
-    for i, k in enumerate(("hp_k", "hp_a", "f_dano", "f_rot")):
+    cc = st.columns(5)
+    for i, k in enumerate(("hp_k", "hp_a", "f_ext", "f_dano", "f_rot")):
         mz.campo(cc[i], k)
-    cc = st.columns(3)
+    cc = st.columns(4)
     a = mz.actual()
     v = mz.ppv_critica(a)
     cc[0].metric("VPP crítica = σt·Vp/E", f"{v:,.0f} mm/s")
-    cc[1].metric("Umbral de daño", f"{v * m['f_dano']:,.0f} mm/s")
-    cc[2].metric("Umbral de rotura", f"{v * m['f_rot']:,.0f} mm/s")
+    cc[1].metric("Se extienden grietas", f"{v * m['f_ext']:,.0f} mm/s")
+    cc[2].metric("Umbral de daño", f"{v * m['f_dano']:,.0f} mm/s")
+    cc[3].metric("Umbral de rotura", f"{v * m['f_rot']:,.0f} mm/s")
+    st.caption("Es el criterio de McKenzie. Andrieux, McKenzie, Heilig y Drolet (1994) lo probaron en Val-d'Or: con una VPP crítica teórica de 1400 mm/s, las grietas viejas se alargaron "
+               "desde 300 a 400 mm/s, las nuevas aparecieron desde 850 a 1000 y la sobrerotura desde 3500 a 4500.")
     st.caption((f"Calculado con la roca de la labor: {mz.DONDE[m['donde']].lower()}. " if m["cajas"] else "") + "El módulo de vibraciones del libro usa otra forma, Vcrit = 0.1·σci·Vp/Ei, con el módulo de la "
                "roca intacta. Si aquí pones el módulo del macizo, los dos valores no coincidirán.")
 with st.expander("Traer datos de tu app geomecánica"):
